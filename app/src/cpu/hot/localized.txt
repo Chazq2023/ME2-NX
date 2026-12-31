@@ -1,0 +1,4 @@
+# Guest functions replaced by localized copies (tools/localize_native.py), regenerated into app/generated/hot/ after
+# every codegen, so each copy matches the flavour it is built with. One per line: <address> <what>
+#
+# Empty: no Dragon Age II function is replaced yet.

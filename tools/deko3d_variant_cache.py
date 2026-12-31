@@ -1,0 +1,563 @@
+#!/usr/bin/env python3
+"""banjo-nx (deko3d renderer, docs/deko3d-renderer.md section 5): the DKSH cache, compiled on the PC.
+
+    python tools/deko3d_variant_cache.py [--list pipeline_list.bin] [--variants deko3d_variants.txt]
+        [--glsl out/deko3d_shaders/glsl] [--out deko3d_shaders.bin] [--merge existing.bin] [--jobs 12]
+
+The variants come from Renut's pipeline lists (renut_pipeline_list, render/pipeline.cpp: every pipeline a draw needed,
+the key with its shaders' hashes) or from banjo_deko3d_variant_log ("vs <HASH> ps <HASH> id=value ...", one line a
+graphics pipeline). A list key's constants are what Build() gives it: 1000 + N for each bool of bool_mask (its value
+from bool_values), 900 = blend_skip, 901 = output_trim and 903 = alpha_func when not 0; a specialised key adds its
+generic one (no bools, no alpha function),
+which draws while the specialised pipeline is built. For each stage the text is what plume_deko3d's loadVariant compiles: the shader's GLSL with
+"#define SPIRV_CROSS_CONSTANT_ID_<id> <value>u" after its first line for each constant the GLSL has whose value differs
+from its default (ids ascending); the key is FNV-1a 64 of that text. Each unique text is compiled by uam (the PC build
+of thirdparty/uam, the same patches as the console's) and written in the cache's format (banjo_renut_deko3d.cpp):
+"BDKC", version 1, the 16-byte compiler tag, then records (u64 key, u32 size, DKSH). The console reads it next to the
+NRO and adds what it compiles itself. Game data: the build tree and the SD card only.
+"""
+import argparse
+import concurrent.futures
+import json
+import os
+import re
+import struct
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+UAM = os.path.join(ROOT, 'out', 'deko3d_tools', 'uam-build', 'uam.exe' if os.name == 'nt' else 'uam')  # DAO-NX: macOS
+TAG = b'uam110-sw8-bnx4\0'  # banjo_renut_deko3d.cpp kCacheTag (16 bytes with its terminator)
+DEFINE_RE = re.compile(r'#define SPIRV_CROSS_CONSTANT_ID_(\d+) (\S+)')
+
+
+_fnv = None
+
+
+def _fnv_library():
+    """tools/fnv1a64.c, compiled once into out/tools; False without a C compiler (then it is computed in Python)."""
+    global _fnv
+    if _fnv is None:
+        import ctypes
+        import shutil
+        source = os.path.join(ROOT, 'tools', 'fnv1a64.c')
+        lib = os.path.join(ROOT, 'out', 'tools', 'libfnv1a64' + ('.dylib' if sys.platform == 'darwin' else '.so'))
+        cc = shutil.which('clang') or shutil.which('cc') or shutil.which('gcc')
+        try:
+            if not os.path.exists(lib) or os.path.getmtime(lib) < os.path.getmtime(source):
+                if os.name == 'nt' or not cc:
+                    raise OSError('no C compiler')
+                os.makedirs(os.path.dirname(lib), exist_ok=True)
+                made = f'{lib}.{os.getpid()}'
+                subprocess.run([cc, '-O2', '-shared', '-fPIC', '-o', made, source], check=True)
+                os.replace(made, lib)
+            _fnv = ctypes.CDLL(lib).me1_fnv1a64
+            _fnv.argtypes = [ctypes.c_uint64, ctypes.c_char_p, ctypes.c_size_t]
+            _fnv.restype = ctypes.c_uint64
+        except (OSError, subprocess.CalledProcessError):
+            _fnv = False
+    return _fnv
+
+
+def fnv1a64(data):
+    h = 0xcbf29ce484222325
+    lib = _fnv_library()
+    if lib:
+        return lib(h, bytes(data), len(data))
+    for b in data:
+        h ^= b
+        h = (h * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF
+    return h
+
+
+def c_strtoul(text):
+    """strtoul(text, nullptr, 0) as plume_deko3d's parseSpecDefaults reads a default ("0u", "2u")."""
+    m = re.match(r'\s*(0[xX][0-9a-fA-F]+|0[0-7]*|[1-9][0-9]*)', text)
+    if not m:
+        return 0
+    return int(m.group(1), 0) & 0xFFFFFFFF
+
+
+def spec_defaults(glsl):
+    return sorted({int(m.group(1)): c_strtoul(m.group(2)) for m in DEFINE_RE.finditer(glsl)}.items())
+
+
+def variant_defines(defaults, spec):
+    defines = ''
+    for cid, default in defaults:
+        if cid in spec and spec[cid] != default:
+            defines += f'#define SPIRV_CROSS_CONSTANT_ID_{cid} {spec[cid]}u\n'
+    return defines
+
+
+def variant_text(glsl, defines):
+    if not defines:
+        return glsl
+    nl = glsl.find('\n')
+    if nl < 0:
+        return glsl
+    return glsl[:nl + 1] + defines + glsl[nl + 1:]
+
+
+def compile_one(item):
+    key, stage, text = item
+    if callable(text):
+        text = text()
+    with tempfile.TemporaryDirectory() as tmp:
+        src = os.path.join(tmp, 'v.glsl')
+        out = os.path.join(tmp, 'v.dksh')
+        with open(src, 'wb') as f:
+            f.write(text)
+        r = subprocess.run([UAM, '-s', stage, '-o', out, src], capture_output=True, text=True)
+        if r.returncode != 0 or not os.path.isfile(out):
+            return key, None, (r.stdout + r.stderr).strip()[:300]
+        return key, open(out, 'rb').read(), ''
+
+
+def read_cache(path):
+    entries = {}
+    if not path or not os.path.isfile(path):
+        return entries
+    data = open(path, 'rb').read()
+    if data[:4] != b'BDKC' or data[8:24] != TAG:
+        print(f'deko3d_variant_cache: {path} is another compiler\'s cache: not merged')
+        return entries
+    # As LoadCache (banjo_renut_deko3d.cpp): records up to the first that is not whole (its size past the end, or its
+    # data not a DKSH: an append the console did not finish).
+    at = 24
+    while at + 16 <= len(data):
+        key, size = struct.unpack_from('<QI', data, at)
+        if size < 64 or at + 12 + size > len(data) or data[at + 12:at + 16] != b'DKSH':
+            print(f'deko3d_variant_cache: {path}: {len(data) - at} bytes after the last whole record left out')
+            break
+        entries[key] = data[at + 12:at + 12 + size]
+        at += 12 + size
+    return entries
+
+
+# render/pipeline.cpp: ListHeader (magic "RNPL", version 3 or 4, key size, streams), then records (u32 size, the key
+# ...). PipelineKey: two shader hashes (u64), layout hash, topology, 4 colour formats, depth format, colour count,
+# samples, 4 blend controls, 9 more u32 fields (offset 108 on), bool_mask[8], bool_values[8], blend_skip, output_trim;
+# version 4 (2026-10-18) adds alpha_func at 180 (constant 903 + 1, banjo_deko3d_alpha_spec; version 3 had padding there)
+# and a reserved word.
+# Dunwall (2026-11-10): version 4 keys grew to 200 bytes (depth_bias_slope / depth_bias_clamp after alpha_func,
+# pipeline state only; the offsets read below are unchanged).
+LIST_KEY_SIZES = {3: (184,), 4: (192, 200)}
+LIST_KEY_SIZE = 184
+OFF_BOOL_MASK, OFF_BOOL_VALUES, OFF_BLEND_SKIP, OFF_OUTPUT_TRIM, OFF_ALPHA_FUNC = 108, 140, 172, 176, 180
+OFF_PER_INSTANCE, OFF_RECT_LIST, OFF_POINT_SPRITE = 96, 100, 104
+OFF_DEPTH_CONTROL = 76  # banjo-nx (2026-10-19): RB_DEPTHCONTROL (constant 909, banjo_deko3d_early_z)
+OFF_STENCIL_REF_MASK = 80  # 2026-10-20: ref, read mask, write mask (bits 16-23)
+# Pseudo constants in a pipeline's spec (never a shader's id): a tessellated draw's, one with a geometry shader, and
+# (2026-10-19) whether the draw writes depth or stencil (depth_writes below).
+FLAG_TESS, FLAG_GS, FLAG_DEPTH_WRITES = -1, -2, -3
+
+
+def depth_writes(dc, stencil_ref_mask=None):
+    """render/pipeline.cpp's rule for constant 909 (2026-10-20): the draw writes depth (bit 2), or its stencil test
+    can write (bit 0, a write mask, an op of either face not KEEP: bits 11-19, and 23-31 with bit 7). Without the
+    mask (a variants-log line) a test with any op not KEEP counts as writing."""
+    if dc & 4:
+        return 1
+    if not dc & 1:
+        return 0
+    ops = ((dc >> 11) & 0x1FF) != 0 or (dc & 0x80 and ((dc >> 23) & 0x1FF) != 0)
+    if stencil_ref_mask is not None and not (stencil_ref_mask >> 16) & 0xFF:
+        return 0
+    return 1 if ops else 0
+
+LOC_IN_RE = re.compile(r'^layout\(location = (\d+)\) in ', re.M)
+LOC_OUT_RE = re.compile(r'^layout\(location = (\d+)\) out ', re.M)
+
+
+_MASKS = {}
+
+
+def location_mask(text, regex):
+    # Memoised by the text's identity (the callers keep each shader's text): a list has tens of thousands of pipelines
+    # over a few thousand shaders, and the regex over a vertex shader's whole text per pipeline took most of the time.
+    key = (id(text), regex.pattern)
+    hit = _MASKS.get(key)
+    if hit is not None and hit[0] is text:
+        return hit[1]
+    mask = 0
+    for m in regex.finditer(text):
+        if int(m.group(1)) < 32:
+            mask |= 1 << int(m.group(1))
+    _MASKS[key] = (text, mask)
+    return mask
+
+
+_VSZERO = {}
+
+
+def vs_zero_mask(text):
+    hit = _VSZERO.get(id(text))
+    if hit is not None and hit[0] is text:
+        return hit[1]
+    m = re.search(r'^// banjo-vszero=0x([0-9a-f]+)$', text, re.M)
+    v = int(m.group(1), 16) if m else 0
+    _VSZERO[id(text)] = (text, v)
+    return v
+
+
+def stage_spec(prefix, spec, vs_text, ps_text, ps_present=True):
+    """The constants one stage of a list pipeline gets, as render/pipeline.cpp and plume_deko3d give them (2026-10-18,
+    docs/deko3d-shader-optimisations.md): 904 = 1 unless the pipeline is a tessellated draw's (banjo_deko3d_tess_spec);
+    the vertex shader's 905, the locations its pixel shader reads of the ones it writes, when that is not all of them
+    (none without a pixel shader; left out with a geometry shader, which reads them all)."""
+    out = {k: v for k, v in spec.items() if k >= 0}
+    if not spec.get(FLAG_TESS, 0):
+        out[904] = 1
+    if (prefix == 'vs' and not spec.get(FLAG_GS, 0) and vs_text is not None and
+            'SPIRV_CROSS_CONSTANT_ID_905' in vs_text and (ps_text is not None or not ps_present)):
+        outs = location_mask(vs_text, LOC_OUT_RE)
+        mask = (location_mask(ps_text, LOC_IN_RE) if ps_text is not None else 0) & outs
+        if mask != outs:
+            out[905] = mask
+    # the pixel shader's 909 (2026-10-19, banjo_deko3d_early_z): depth tested first where the draw writes neither
+    # depth nor stencil (a variants-log line has no flag: the renderer logs 909 itself)
+    if (prefix == 'ps' and ps_text is not None and 'SPIRV_CROSS_CONSTANT_ID_909' in ps_text and
+            FLAG_DEPTH_WRITES in spec and not spec[FLAG_DEPTH_WRITES]):
+        out[909] = 1
+    # the pixel shader's 906: its inputs the vertex shader writes as zero (deko3d_glsl_opt.py vszero / pszero)
+    if (prefix == 'ps' and not spec.get(FLAG_GS, 0) and vs_text is not None and ps_text is not None and
+            'SPIRV_CROSS_CONSTANT_ID_906' in ps_text):
+        zero = vs_zero_mask(vs_text) & location_mask(ps_text, LOC_IN_RE)
+        if zero:
+            out[906] = zero
+    return out
+
+
+# 2026-10-18: alpha functions (constant 903 = function + 1) assumed for a list pipeline that records none (a version 3
+# list, or a record converted from one): 8 (no alpha test) and 7 (>=, the alpha-to-coverage test at 0.5), the two the
+# Ryujinx runs saw 161 of 164 times, and 5 (>, 103 of the 183 variants run 47 compiled during play); the console builds
+# the specialised pipelines from them without compiling.
+ALPHA_GUESS = (8, 7, 5)
+
+
+def read_list(path, blend_skip_on, alpha_guess=ALPHA_GUESS):
+    """blend_skip_on: keep the keys' blend skip (constant 900); off (Renut's renderer since package 30,
+    banjo_renut_blend_skip) the pipelines are built without it, whatever the list recorded. alpha_guess: the
+    alpha functions (903 values) also made for a pipeline with a pixel shader whose record has none."""
+    data = open(path, 'rb').read()
+    magic, version, key_size, streams = struct.unpack_from('<4sIII', data, 0)
+    if magic != b'RNPL' or key_size not in LIST_KEY_SIZES.get(version, ()):
+        sys.exit(f'deko3d_variant_cache: {path}: not a version 3 or 4 pipeline list ({magic}, {version}, {key_size})')
+    at = 16
+    out = []
+
+    # Dunwall (2026-11-10): the game appends to the list every session, so a session killed mid-write leaves a part
+    # record and everything after it was misread (a 30 MB list gave 22 pipelines). A record whose size is implausible,
+    # or whose next record's is, is skipped by scanning on to the next spot where two plausible records follow.
+    def plausible(p):
+        if p + 4 > len(data):
+            return False
+        (s,) = struct.unpack_from('<I', data, p)
+        return key_size <= s <= 65536 and p + 4 + s <= len(data)
+
+    def chained(p):
+        if not plausible(p):
+            return False
+        nxt = p + 4 + struct.unpack_from('<I', data, p)[0]
+        return nxt + 4 > len(data) or plausible(nxt)
+
+    resyncs = 0
+    while at + 4 <= len(data):
+        if not chained(at):
+            p = at + 1
+            while p + 4 <= len(data) and not chained(p):
+                p += 1
+            if p + 4 > len(data):
+                break
+            resyncs += 1
+            at = p
+        (size,) = struct.unpack_from('<I', data, at)
+        at += 4
+        vs, ps = struct.unpack_from('<QQ', data, at)
+        mask = struct.unpack_from('<8I', data, at + OFF_BOOL_MASK)
+        values = struct.unpack_from('<8I', data, at + OFF_BOOL_VALUES)
+        blend_skip, output_trim = struct.unpack_from('<II', data, at + OFF_BLEND_SKIP)
+        alpha_func = struct.unpack_from('<I', data, at + OFF_ALPHA_FUNC)[0] if version >= 4 else 0
+        per_instance, rect_list, point_sprite = struct.unpack_from('<III', data, at + OFF_PER_INSTANCE)
+        depth_control, stencil_ref_mask = struct.unpack_from('<II', data, at + OFF_DEPTH_CONTROL)
+        at += size
+        tail = {FLAG_TESS: per_instance, FLAG_GS: rect_list | point_sprite,
+                FLAG_DEPTH_WRITES: depth_writes(depth_control, stencil_ref_mask)}
+        if blend_skip and blend_skip_on:
+            tail[900] = blend_skip
+        if output_trim:
+            tail[901] = output_trim
+        spec = dict(tail)
+        if alpha_func:
+            spec[903] = alpha_func
+        for w in range(8):
+            for b in range(32):
+                if mask[w] >> b & 1:
+                    spec[1000 + w * 32 + b] = values[w] >> b & 1
+        hashes = (f'{vs:016X}', f'{ps:016X}')
+        out.append((hashes, spec))
+        if any(mask) or alpha_func:
+            out.append((hashes, tail))  # the generic pipeline a specialised key draws with until it is built
+        if not alpha_func and ps:
+            for guess in alpha_guess:
+                guessed = dict(spec)
+                guessed[903] = guess
+                out.append((hashes, guessed))
+    if resyncs:
+        print(f'deko3d_variant_cache: {path}: {resyncs} damaged spots skipped (records cut by a session that ended mid-write)')
+    return out
+
+
+def all_pairs_pipelines(glsl_dir):
+    """DAO-NX (2026-12-29): the generic pipeline (no bools, no alpha function, the exponent adjusts read at run time:
+    what render/pipeline.cpp draws a specialised key with until it is built) of every vertex shader with every pixel
+    shader and with none, depth writes on and off, and each shader once in a pipeline with a geometry shader (whose
+    stages do not depend on the other one). A pipeline list only has what was played; an area never played (Awakening,
+    the DLC, the rest of Origins) would otherwise compile its new generic variants on the render thread, a stall the
+    first time each is drawn. Its specialised variants are built by a worker while the generic one draws, so they are
+    not needed here. Impossible pairs cost only space on the SD card: the console reads a variant when it is asked for.
+    DAO's lists never record a blend skip or an output trim (constants 900 / 901), so these keys have neither."""
+    names = os.listdir(glsl_dir)
+    vs = sorted(n[3:19] for n in names if n.startswith('vs_') and n.endswith('.glsl'))
+    ps = sorted(n[3:19] for n in names if n.startswith('ps_') and n.endswith('.glsl'))
+    none = '0' * 16
+    out = []
+    for v in vs:
+        for p in ps + [none]:
+            for dw in (0, 1):
+                out.append(((v, p), {FLAG_TESS: 0, FLAG_GS: 0, FLAG_DEPTH_WRITES: dw}))
+    # DA2-NX (2026-12-29, run 4): banjo_deko3d_alpha_spec is on: the pixel shaders without the alpha test (constant 903 =
+    # 8) and with >= (7, DA2's hair and foliage) for draws whose textures have no exponent adjust (913), nearly all. An
+    # area no list has seen then needs the worker's compiler only for the rest. Only the pixel shader's inputs that the
+    # vertex shader leaves at zero (906) tell the pairs apart here, so one vertex shader of each such kind is enough.
+    kinds = {}
+    for v in vs:
+        kinds.setdefault(vs_zero_mask(open(os.path.join(glsl_dir, f'vs_{v}.glsl'), encoding='utf-8').read()), v)
+    for v in kinds.values():
+        for p in ps:
+            for dw in (0, 1):
+                for alpha in (8, 7):
+                    out.append(((v, p), {FLAG_TESS: 0, FLAG_GS: 0, FLAG_DEPTH_WRITES: dw, 903: alpha, 913: 1}))
+    if vs and ps:
+        for v in vs:
+            out.append(((v, ps[0]), {FLAG_TESS: 0, FLAG_GS: 1, FLAG_DEPTH_WRITES: 0}))
+        for p in ps:
+            for dw in (0, 1):
+                out.append(((vs[0], p), {FLAG_TESS: 0, FLAG_GS: 1, FLAG_DEPTH_WRITES: dw}))
+    return out
+
+
+def every_shader_pipelines(glsl_dir, alphas=(8,)):
+    """ME1-NX (2026-12-30): what --all-pairs is for, for a game with 30,000 pixel shaders, whose 6.8 million pairs can
+    not be walked. A stage's text depends on the other stage only through the locations the pixel shader reads (the
+    vertex shader's 905) and the ones the vertex shader leaves at zero (the pixel shader's 906), so one shader of each
+    such kind stands for all of them. Per pixel shader, with depth writes on and off: the generic variant (913 = 0: the
+    exponent adjusts read at run time), which draws until the specialised one is there, and the specialised one of
+    nearly every draw: no alpha test (903 = 8, `alphas`) and no exponent adjust (913 = 1). The other test functions, the
+    bools and what else a draw asks for come from the pipeline lists (--list). 913 is given in every spec, so main()
+    does not double them."""
+    names = os.listdir(glsl_dir)
+    none = '0' * 16
+
+    def texts(prefix):
+        return {n[3:19]: open(os.path.join(glsl_dir, n), encoding='utf-8').read()
+                for n in sorted(names) if n.startswith(prefix) and n.endswith('.glsl')}
+    vs, ps = texts('vs_'), texts('ps_')
+    reads = {p: location_mask(t, LOC_IN_RE) for p, t in ps.items()}
+    zeros = {v: vs_zero_mask(t) for v, t in vs.items()}
+    out = []
+    readers = {}
+    for p, mask in reads.items():
+        readers.setdefault(mask, p)
+    for v in vs:
+        for p in list(readers.values()) + [none]:
+            out.append(((v, p), {FLAG_TESS: 0, FLAG_GS: 0, FLAG_DEPTH_WRITES: 1, 913: 0}))
+        out.append(((v, none), {FLAG_TESS: 0, FLAG_GS: 1, FLAG_DEPTH_WRITES: 1, 913: 0}))
+    writers = {}
+    for v, mask in zeros.items():
+        writers.setdefault(mask, v)
+    for p, mask in reads.items():
+        kinds = {}
+        for zero, v in writers.items():
+            kinds.setdefault(zero & mask, v)
+        for v in kinds.values():
+            for dw in (0, 1):
+                out.append(((v, p), {FLAG_TESS: 0, FLAG_GS: 0, FLAG_DEPTH_WRITES: dw, 913: 0}))
+                for alpha in alphas:
+                    out.append(((v, p), {FLAG_TESS: 0, FLAG_GS: 0, FLAG_DEPTH_WRITES: dw, 903: alpha, 913: 1}))
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--variants', action='append', default=[])
+    ap.add_argument('--list', action='append', default=[], help="a Renut pipeline list (renut_pipeline_list)")
+    ap.add_argument('--glsl', default=os.path.join(ROOT, 'out', 'deko3d_shaders', 'glsl_opt'))
+    ap.add_argument('--out', default=os.path.join(ROOT, 'out', 'deko3d_shaders', 'deko3d_shaders.bin'))
+    ap.add_argument('--merge', default=None, help='an existing cache whose entries are kept')
+    ap.add_argument('--dry-run', action='store_true', help='count the variants (and the merged cache entries among them)')
+    ap.add_argument('--prune', action='store_true',
+                    help='keep only the variants of these lists (a merged cache gives its compiled code, not its other '
+                         'entries): for a package')
+    ap.add_argument('--alpha-guess', default=','.join(map(str, ALPHA_GUESS)),
+                    help='903 values also made for a list pipeline with no alpha function recorded ("" for none)')
+    ap.add_argument('--blend-skip', action='store_true',
+                    help="keep the lists' blend skip (banjo_renut_blend_skip = true); by default it is left out")
+    ap.add_argument('--jobs', type=int, default=max(1, (os.cpu_count() or 4) - 2))
+    ap.add_argument('--all-pairs', action='store_true',
+                    help='also the generic pipeline of every vertex shader with every pixel shader in --glsl (see '
+                         'all_pairs_pipelines)')
+    ap.add_argument('--every-shader', action='store_true',
+                    help='also the usual variants of every shader in --glsl, whatever it is drawn with (see '
+                         'every_shader_pipelines): --all-pairs for a game with tens of thousands of shaders')
+    ap.add_argument('--no-ab', action='store_true',
+                    help='leave out the variants of the settings a run does not have on unless it compares them (907 = 0, '
+                         '908 = 0, 910 = 1, 911 = 1)')
+    a = ap.parse_args()
+
+    glsl_cache = {}
+    signature = {}  # name -> 'size:mtime_ns' of the GLSL file (the key memo below is by it)
+
+    def glsl_of(prefix, h):
+        """The shader's GLSL and its constants' defaults (None when there is no GLSL)."""
+        name = f'{prefix}_{h}.glsl'
+        if name not in glsl_cache:
+            p = os.path.join(a.glsl, name)
+            text = open(p, 'rb').read().decode('utf-8') if os.path.isfile(p) else None
+            glsl_cache[name] = (text, spec_defaults(text)) if text is not None else None
+            if text is not None:
+                st = os.stat(p)
+                signature[name] = f'{st.st_size}:{st.st_mtime_ns}'
+        return glsl_cache[name]
+
+    # The variant keys of earlier runs (FNV-1a of each variant's text in pure Python was most of a run's time): by the
+    # GLSL file's name, size and modification time and the defines. Build tree only (out/deko3d_shaders).
+    memo_path = os.path.join(ROOT, 'out', 'deko3d_shaders', 'variant_keys.json')
+    try:
+        memo = json.load(open(memo_path, encoding='utf-8'))
+    except (OSError, ValueError):
+        memo = {}
+    memo_new = {}
+
+    pipelines = []
+    for path in a.list:
+        pipelines += read_list(path, a.blend_skip, tuple(int(x) for x in a.alpha_guess.split(',') if x))
+    for path in a.variants:
+        for line in open(path, encoding='utf-8', errors='replace'):
+            parts = line.split()
+            if len(parts) < 4 or parts[0] != 'vs' or parts[2] != 'ps':
+                continue
+            spec = {}
+            for p in parts[4:]:
+                k, _, v = p.partition('=')
+                if k.isdigit() and v.isdigit():
+                    spec[int(k)] = int(v) & 0xFFFFFFFF
+            spec[FLAG_TESS] = 1  # the log has render/pipeline.cpp's constants (904 among them) as they were
+            # 2026-10-19: the line's depth control (after '|': "depth XXXXXXXX") gives constant 909 for lines written
+            # before the renderer logged it (banjo_deko3d_early_z).
+            if 'depth' in parts:
+                at = parts.index('depth')
+                if at + 1 < len(parts):
+                    try:
+                        spec[FLAG_DEPTH_WRITES] = depth_writes(int(parts[at + 1], 16))
+                    except ValueError:
+                        pass
+            pipelines.append(((parts[1], parts[3]), spec))
+    if a.all_pairs:
+        pairs = all_pairs_pipelines(a.glsl)
+        print(f'deko3d_variant_cache: --all-pairs: {len(pairs)} generic pipelines')
+        pipelines += pairs
+    if a.every_shader:
+        usual = every_shader_pipelines(a.glsl)
+        print(f'deko3d_variant_cache: --every-shader: {len(usual)} pipelines')
+        pipelines += usual
+    if not pipelines:
+        sys.exit('deko3d_variant_cache: no pipelines (--list, --variants, --all-pairs or --every-shader)')
+
+    todo = {}
+    seen = set()  # (shader, defines) already hashed
+    missing = 0
+    lines = len(pipelines)
+    for (vs_hash, ps_hash), spec in pipelines:
+        vs_shader = glsl_of('vs', vs_hash)
+        no_ps = ps_hash == '0000000000000000'
+        ps_shader = None if no_ps else glsl_of('ps', ps_hash)
+        for prefix, h, stage in (('vs', vs_hash, 'vert'), ('ps', ps_hash, 'frag')):
+            if h == '0000000000000000':
+                continue
+            shader = vs_shader if prefix == 'vs' else ps_shader
+            if shader is None:
+                missing += 1
+                continue
+            sspec = stage_spec(prefix, spec, vs_shader[0] if vs_shader else None,
+                               ps_shader[0] if ps_shader else None, not no_ps)
+            # banjo_deko3d_early_hoist off (constant 907 = 0) too, for the pixel shaders that have it
+            sspecs = [sspec]
+            if prefix == 'ps' and not a.no_ab and any(cid == 907 for cid, _ in shader[1]):
+                sspecs.append({**sspec, 907: 0})
+            # banjo_deko3d_txq_constants off (constant 908 = 0, 2026-10-19) too, for the pixel shaders that have it
+            if prefix == 'ps' and not a.no_ab and any(cid == 908 for cid, _ in shader[1]):
+                sspecs += [{**s, 908: 0} for s in list(sspecs)]
+            # banjo_deko3d_gpr32 on (constant 910 = 1, 2026-10-19, an A/B) too, for the pixel shaders that have it
+            if prefix == 'ps' and not a.no_ab and any(cid == 910 for cid, _ in shader[1]):
+                sspecs += [{**s, 910: 1} for s in list(sspecs) if 908 not in s]
+            # banjo_deko3d_light_branch on (constant 911 = 1, 2026-10-20, an A/B) too, for the pixel shaders that have it
+            if prefix == 'ps' and not a.no_ab and any(cid == 911 for cid, _ in shader[1]):
+                sspecs += [{**s, 911: 1} for s in list(sspecs) if 908 not in s and 910 not in s]
+            # DAO-NX (2026-12-29, round 31): me1_deko3d_exp_spec's constant 913 = 1 too (render/pipeline.h
+            # kKeyNoExpAdjust: the draw's textures have no exponent adjust, nearly every draw), for the pixel shaders
+            # that have it (pass expspec). Both: a draw with an adjust, and every draw while its specialised pipeline is
+            # built, takes the one without it. Lists written before the key bit existed have none, so both are made.
+            if prefix == 'ps' and 913 not in sspec and any(cid == 913 for cid, _ in shader[1]):
+                sspecs += [{**s, 913: 1} for s in list(sspecs)]
+            for sspec in sspecs:
+                defines = variant_defines(shader[1], sspec)
+                if (prefix, h, defines) in seen:
+                    continue
+                seen.add((prefix, h, defines))
+                name = f'{prefix}_{h}.glsl'
+                mk = f'{name}|{signature[name]}|{defines}'
+                key = memo.get(mk)
+                if key is None:
+                    key = fnv1a64(variant_text(shader[0], defines).encode('utf-8'))
+                memo_new[mk] = key
+                todo.setdefault(key, (key, stage, lambda g=shader[0], d=defines: variant_text(g, d).encode('utf-8')))
+    os.makedirs(os.path.dirname(memo_path), exist_ok=True)
+    json.dump(dict(memo, **memo_new), open(memo_path + '.tmp', 'w', encoding='utf-8'))
+    os.replace(memo_path + '.tmp', memo_path)
+
+    entries = read_cache(a.merge)
+    if a.dry_run:
+        known = sum(1 for key in entries if key in todo)
+        print(f'deko3d_variant_cache: {lines} pipelines, {len(todo)} stage variants, {missing} stages without GLSL; '
+              f'{known} of the {len(entries)} in the merged cache are among them')
+        return 0
+    work = [item for key, item in todo.items() if key not in entries]
+    print(f'deko3d_variant_cache: {lines} pipelines, {len(todo)} stage variants ({len(work)} to compile, '
+          f'{len(todo) - len(work)} in the merged cache), {missing} stages without GLSL')
+    failed = 0
+    with concurrent.futures.ThreadPoolExecutor(a.jobs) as ex:
+        for i, (key, dksh, err) in enumerate(ex.map(compile_one, work)):
+            if dksh is None:
+                failed += 1
+                if failed <= 10:
+                    print(f'  uam failed for {key:016X}: {err}')
+            else:
+                entries[key] = dksh
+            if (i + 1) % 200 == 0:
+                print(f'  {i + 1}/{len(work)}', flush=True)
+    if a.prune:
+        entries = {k: v for k, v in entries.items() if k in todo}
+    out = bytearray(b'BDKC' + struct.pack('<I', 1) + TAG)
+    for key in sorted(entries):
+        out += struct.pack('<QI', key, len(entries[key])) + entries[key]
+    os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
+    open(a.out + '.tmp', 'wb').write(out)
+    os.replace(a.out + '.tmp', a.out)
+    print(f'deko3d_variant_cache: {len(entries)} variants, {len(out) >> 10} KB -> {a.out} ({failed} failed)')
+
+
+if __name__ == '__main__':
+    sys.exit(main())

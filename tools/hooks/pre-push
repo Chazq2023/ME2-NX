@@ -1,0 +1,33 @@
+#!/bin/bash
+# Refuses a push that would publish anything made from the game. Every commit the remote does not have yet is checked,
+# not only the newest one: a file added and removed again is still published. With your own copy of the game built here,
+# the new files are also compared with it (tools/check_against_game.py, about a minute).
+#   git config core.hooksPath tools/hooks
+cd "$(git rev-parse --show-toplevel)" || exit 1
+zero=0000000000000000000000000000000000000000
+new=()
+while read -r _ sha _ remote_sha; do
+  [ "$sha" = $zero ] && continue                       # a branch being deleted
+  new+=("$sha")
+  if [ "$remote_sha" != $zero ] && git cat-file -e "$remote_sha" 2> /dev/null; then new+=("^$remote_sha"); fi
+done
+[ ${#new[@]} -gt 0 ] || exit 0
+commits=$(git rev-list "${new[@]}" --not --remotes="$1") || exit 1
+[ -n "$commits" ] || exit 0
+echo "pre-push: checking $(echo "$commits" | wc -l | tr -d ' ') commit(s) for anything made from the game"
+
+work=$(mktemp -d) && trap 'rm -rf "$work"' EXIT
+python3 tools/check_commit.py --all="$(echo "$commits" | tr '\n' ' ')--no-walk" > "$work/patterns" 2>&1 &
+patterns=$!
+if [ -d app/generated ] && [ -f out/default_image.bin ] && [ -d out/shaders/dump ]; then
+  python3 tools/check_against_game.py "${new[@]}" --not "--remotes=$1" > "$work/game" 2>&1 &
+  game=$!
+else
+  echo "no built game here to compare with: only the pattern check was made" > "$work/game"
+  game=
+fi
+ok=1
+wait $patterns || ok=0
+if [ -n "$game" ]; then wait $game || ok=0; fi
+cat "$work/patterns" "$work/game"
+[ $ok = 1 ] || { echo "Push refused: see the findings above."; exit 1; }

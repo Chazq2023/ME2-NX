@@ -1,0 +1,194 @@
+#!/usr/bin/env python3
+"""The post-codegen steps of the codegen flavour, in one place (docs/enhancements.md, "Build-time").
+
+Run after EVERY codegen, by tools/codegen.ps1 and by the build itself: app/CMakeLists.txt appends this script to the
+generated sa2_codegen command, because the PC build re-runs the generator on its own whenever an input changes (the
+manifest, a toml, the xex, the generator binary) and that would otherwise drop the steps silently.
+
+  - the flavour is read from app/codegen_flavor.toml (written by tools/codegen.ps1 -Flavor): "optimised" when it sets
+    any codegen key, else "classic". An explicit `# codegen-stage:` marker instead selects a validated,
+    generator-only partial experiment: none of the optimised post-codegen passes below run;
+  - optimised: tools/pch_no_volatile.py + tools/loop_barriers.py (required together) and tools/direct_calls.py on both
+    generated trees; then sasrt-nx's steps of 2026-10-12, each a rename of calls into macros the generated pch
+    defines: tools/guest_cas.py (compare-and-swap without the legacy builtin's trailing `dmb ish` on AArch64),
+    tools/flush_mode_flow.py (the flush-mode checks the control flow and the callees' summaries fix: nothing on the
+    Switch, still tested in the PC build), tools/vec_byteswap.py (the 16-byte reversal of guest vector loads and
+    stores without a table lookup on AArch64) and tools/pch_neon_shuffles.py (constant word shuffles as one
+    permutation on AArch64);
+  - optimised, the second CPU round of 2026-10-12 (each step has its own compile-time switch back, see the tool):
+      tools/indirect_calls.py   every `bctrl` tagged with its site (PC census), and the sites of
+                                app/indirect_promotions.txt as a guarded direct call. Before direct_calls.py.
+      tools/ro_constants.py     loads from the image's read-only data as constants. Before float_loads.py.
+      tools/float_loads.py      a single-precision load straight into a float register
+      tools/frame_traffic.py    the link register and the non-volatile saves of the function prologues
+      tools/leaf_locals.py      the ctx registers of leaf functions with loops as locals. Last: it renames registers.
+      tools/pch_cold_traps.py   the pch's trap helper (before every division) out of line and cold
+  - optimised, the third CPU round of 2026-10-12:
+      tools/loop_locals.py      the ctx registers a call-free loop uses as locals for the length of the loop (the
+                                barrier stays). After loop_barriers.py, before the localized copies and
+                                leaf_locals.py (which takes the leaf functions).
+    ro_constants.py and the entry modes of flush_mode_flow.py need the generator's image dump (out/default_image.bin,
+    written by tools/codegen.ps1 through REXGLUE_DUMP_IMAGE); the steps whose PC form calls into the app
+    (indirect_calls, ro_constants) run on the game's tree only, not on the stage module (a DLL of its own on the PC);
+  - both: the localized native copies (tools/localize_native.py --list app/src/cpu/hot/localized.txt) and
+    app/generated/codegen_flavor.txt (the build's name in the first "[enh]" log line).
+
+Every step is idempotent and the whole sequence is too: a second run of this script on a processed tree changes no
+file (checked on a copy: tools/scratch_ab.py copy, then this script twice with --gen out/gen_scratch and a hash of the
+tree after each run; the profile of a PGO build fits only the exact
+text it was made from).
+
+  python tools/post_codegen.py [--gen <generated folder>]
+"""
+import os
+import re
+import subprocess
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+APP = os.path.join(ROOT, 'app')
+GEN = os.path.join(APP, 'generated')
+IMAGE = os.path.join(ROOT, 'out', 'default_image.bin')
+PROMOTIONS = os.path.join(APP, 'indirect_promotions.txt')
+
+
+def run(*args):
+    result = subprocess.run([sys.executable, *args], cwd=ROOT)
+    if result.returncode != 0:
+        sys.exit(f'post_codegen: {" ".join(os.path.basename(a) for a in args[:1])} failed ({result.returncode})')
+
+
+def tool(name):
+    return os.path.join(ROOT, 'tools', name)
+
+
+def select_pipeline(flavor_toml):
+    """Partial experiments must never implicitly enable all post-codegen passes."""
+    enabled = set(re.findall(r'^\s*([a-z_]+)\s*=\s*true\s*(?:#.*)?$', flavor_toml, re.M))
+    stage = re.search(r'^# codegen-stage: ([a-z0-9-]+)\s*$', flavor_toml, re.M)
+    if stage:
+        expected = {
+            's1-fp-moves': {'fp_moves_modeless'},
+            's2-control-locals': {'fp_moves_modeless', 'cr_as_local', 'ctr_as_local',
+                                  'xer_as_local', 'reserved_as_local'},
+        }
+        name = stage.group(1)
+        if name not in expected or enabled != expected[name]:
+            raise ValueError(f'invalid generator-only stage {name}: {sorted(enabled)}')
+        return name, False
+    return ('optimised', True) if enabled else ('classic', False)
+
+
+def main():
+    gen = sys.argv[sys.argv.index('--gen') + 1] if '--gen' in sys.argv else GEN
+    scratch = gen != GEN  # a copy for measurements (tools/scratch_ab.py): no localized copies, no flavour file
+    # DAO-NX (2026-12-28): DAO's flavour (me1_manifest.toml includes it); app/codegen_flavor.toml is ME2's.
+    flavor_toml = open(os.path.join(APP, 'me1_codegen_flavor.toml'), encoding='utf-8').read()
+    flavor, optimised = select_pipeline(flavor_toml)
+    # me2-nx-deko: no tools/mgr_repair_branches.py (MGR's jump tables, MGR's addresses).
+    trees = [t for t in ('default', 'data_dll') if os.path.isdir(os.path.join(gen, t))]
+    if optimised:
+        if not os.path.isfile(IMAGE):
+            sys.exit('post_codegen: out/default_image.bin is missing (the image dump of the code generator): run '
+                     'tools\\codegen.ps1 -Flavor optimised once, it writes it (REXGLUE_DUMP_IMAGE)')
+        xex = os.path.join(ROOT, 'assets', 'game_root', 'default.xex')
+        if os.path.isfile(xex) and os.path.getmtime(xex) > os.path.getmtime(IMAGE):
+            sys.exit('post_codegen: out/default_image.bin is older than assets/game_root/default.xex: run '
+                     'tools\\codegen.ps1 -Flavor optimised (it writes the dump again)')
+        run(tool('pch_no_volatile.py'), *[os.path.join(gen, t, 'sa2_pch.h') for t in trees])
+        os.environ.setdefault('REXSDK_DIR', os.path.join(ROOT, 'sdk'))
+        # Second round: the tagged and promoted indirect calls. Before direct_calls.py (a promoted call is a direct
+        # call like any other: __imp__ where its target has no hook) and BEFORE loop_barriers.py: a loop needs no
+        # barrier when every way round it passes an indirect call, and a promoted call is no longer one (the
+        # compiler can inline its target and see that it leaves the polled memory alone).
+        run(tool('indirect_calls.py'), '--gen', os.path.join(gen, 'default'), '--promote', PROMOTIONS)
+        # REQUIRED with pch_no_volatile.py: without barriers GCC turns guest polling loops into infinite loops.
+        run(tool('loop_barriers.py'), *[os.path.join(gen, t) for t in trees])
+        run(tool('pch_cold_traps.py'), *[os.path.join(gen, t, 'sa2_pch.h') for t in trees])
+        # ME1-NX (2026-12-30): the statements of the last step out first, so that the steps between see only their own text.
+        run(tool('fetch_ahead.py'), '--undo', '--gen', os.path.join(gen, 'default'))
+        for tree in trees:
+            # Undo and redo in one pass: a function hooked since the last run (a new native) must be called through
+            # its hook again. --redo writes only the files that change, so the build does not recompile the others.
+            run(tool('direct_calls.py'), '--redo', '--gen', os.path.join(gen, tree))
+        for tree in trees:
+            # sasrt-nx's steps (2026-10-12). After direct_calls.py: the flush-mode proofs depend on which callees are
+            # called directly, and --redo drops proofs from before a function was hooked. They only rename calls to
+            # macros of the generated pch, so the localized copies below are made from the same statements.
+            run(tool('guest_cas.py'), '--gen', os.path.join(gen, tree))
+            # The entry modes (second round) need the image: the game's tree only.
+            run(tool('flush_mode_flow.py'), '--redo', '--gen', os.path.join(gen, tree),
+                *(['--image', IMAGE] if tree == 'default' else []))
+            run(tool('vec_byteswap.py'), '--gen', os.path.join(gen, tree))
+            run(tool('pch_neon_shuffles.py'), os.path.join(gen, tree, 'sa2_pch.h'))
+        # Second round, the rest. ro_constants before float_loads (it folds the integer form of a float load).
+        run(tool('ro_constants.py'), '--gen', os.path.join(gen, 'default'), '--image', IMAGE)
+        for tree in trees:
+            run(tool('float_loads.py'), '--gen', os.path.join(gen, tree))
+            run(tool('frame_traffic.py'), '--gen', os.path.join(gen, tree))
+    if optimised:
+        for tree in trees:
+            # Third round: the ctx registers of call-free loops as locals for the length of the loop. Before the
+            # localized copies, which are made from this text and rename its ctx registers once more.
+            run(tool('loop_locals.py'), '--gen', os.path.join(gen, tree))
+    if not scratch:
+        # Before leaf_locals.py in a fresh tree; after it when this script runs again (the tool reads both forms).
+        run(tool('localize_native.py'), '--list', os.path.join(APP, 'src', 'cpu', 'hot', 'localized.txt'))
+    if optimised:
+        for tree in trees:
+            run(tool('leaf_locals.py'), '--gen', os.path.join(gen, tree))
+        # ME2 (2026-11-02, from naruto-nx's post_codegen.sh = banjo-nx / sasrt-nx tools): guest fneg / fabs / fnabs as
+        # float operations instead of integer bit flips through a GPR, and fadds / fsubs / fmuls / fdivs / fsqrts /
+        # frsp of proven single inputs computed in float (bit-identical: double rounding is innocuous for these),
+        # which lets GCC keep chains in single registers without fcvt pairs. After leaf_locals.py (they read its
+        # local names too); idempotent. Off at compile time: REX_FP_SIGN_INTEGER / REX_SINGLE_FLOATS_OFF
+        # (CMake ME2_GEN_FLOAT_FORMS=OFF). fp_sign_ops is exact only while the game never rounds up / down: the SDK
+        # logs "[fpscr] guest selected directed rounding" if it ever does. flush_hoist.py is not run: the Switch
+        # build has a fixed flush mode, its checks compile to nothing there.
+        for tree in trees:
+            run(tool('fp_sign_ops.py'), '--gen', os.path.join(gen, tree))
+            run(tool('single_floats.py'), '--gen', os.path.join(gen, tree))
+    # DAO-NX (2026-12-28): ME2's own steps are not run on DAO's code: me2_option_hooks.py, me2_ui_input_hooks.py and
+    # pch_cull_distance.py patch ME2's functions by address, and watch_marks.py (below) marks ME2's Direct3D writers
+    # (app/watch_writers.txt; DAO runs with me2_renut_watch_chunks off).
+    # ME2 (2026-10-27): plain dcbz clears the whole 128-byte line on the Xbox 360 (ReXGlue: 32 bytes).
+    for tree in trees:
+        run(tool('dcbz_128.py'), '--gen', os.path.join(gen, tree))
+    # ME2 (2026-10-28, from mk9-nx / sa2-nx / banjo-nx): the store cards, last: every guest store outside the stack
+    # marks its 4 KB page, so Renut proves its cached vertex, index and texture copies without hashing them
+    # (banjo_renut_store_cards). Idempotent; REX_STORE_CARDS_OFF compiles the cards out. No branch is added (a byte
+    # store per guest store), so the functions' control flow, and the PGO profile made on it, stay as they were.
+    # DAO-NX (2026-12-28): not run yet. A byte store per guest store, on the game's own threads, which are DAO's limit
+    # (run 18), to save hashing on Renut's render thread, which is not; to be measured before it goes in. DAO's tiled
+    # textures are hashed whole without the cards (me1_renut_tiled_whole_hash).
+    if os.environ.get('ME1_STORE_CARDS') == '1':
+        run(tool('store_cards.py'), '--gen', os.path.join(gen, 'default'), '--hot', '-')
+    # ME1-NX (2026-12-30): the game's loops over actors and components ask for the memory of the next ones early. Last.
+    if optimised:
+        run(tool('fetch_ahead.py'), '--gen', os.path.join(gen, 'default'))
+    if scratch:
+        print(f'post_codegen: {flavor} codegen steps done on {gen}')
+        return
+    # Round 7: the options added since round 6 are named too, so a console log tells the builds apart.
+    extras = [name for key, name in (('non_volatile_as_local', 'non-volatile locals'), ('elide_lr_stores', 'no lr stores'),
+                                     ('fp_moves_modeless', 'modeless fp moves'),
+                                     ('non_argument_as_local', 'non-argument locals'),
+                                     ('fp_mode_lookahead', 'fp mode lookahead'),
+                                     ('fcti_inline', 'second round'))
+              if re.search(r'^\s*' + key + r'\s*=\s*true', flavor_toml, re.M)]
+    # Written only when it changes: the file is a CMake configure dependency (app/CMakeLists.txt), and rewriting it
+    # made every build re-run CMake, rebuild the generator and run the codegen again (2026-10-07).
+    text = f'{flavor} codegen' + (f' ({", ".join(extras)})' if extras else '')
+    path = os.path.join(GEN, 'codegen_flavor.txt')
+    try:
+        old_text = open(path, encoding='utf-8').read()
+    except OSError:
+        old_text = None
+    if old_text != text:
+        with open(path, 'w', encoding='utf-8', newline='\n') as f:
+            f.write(text)
+    print(f'post_codegen: {flavor} codegen steps done')
+
+
+if __name__ == '__main__':
+    main()
