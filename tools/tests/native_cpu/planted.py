@@ -11,7 +11,7 @@ ap.add_argument('--image', default=os.path.join(ROOT, 'out/default_image.bin'))
 ap.add_argument('--seconds', type=float, default=25)
 ap.add_argument('--only', default='', help='one part: gc, purge, packer, objects, names, copies')
 A = ap.parse_args()
-GC, PACK, NAMES, HOOKS = 'me1_gc_mark.h', 'me1_rect_packer.h', 'me1_object_names.h', 'me1_native_cpu.cpp'
+GC, PACK, NAMES, HOOKS = 'me2nx_gc_mark.h', 'me2nx_rect_packer.h', 'me2nx_object_names.h', 'me2nx_native_cpu.cpp'
 MISTAKES = (   # part, file, what is there, what is put in its place
     ('gc', GC, 'r.kind != 2 && (p->L8', '(p->L8'),
     ('gc', GC, 'p->S32(r.slot + 8, 0);', ''),
@@ -50,10 +50,10 @@ MISTAKES = (   # part, file, what is there, what is put in its place
 def one(m):
     part, name, there, instead = m
     with tempfile.TemporaryDirectory() as t:
-        shutil.copytree(os.path.join(ROOT, 'app/me1_src'), os.path.join(t, 'app/me1_src'))
+        shutil.copytree(os.path.join(ROOT, 'app/me2nx_src'), os.path.join(t, 'app/me2nx_src'))
         shutil.copytree(os.path.join(ROOT, 'tools/tests/native_cpu'), os.path.join(t, 'tools/tests/native_cpu'))
         shutil.copy(os.path.join(ROOT, 'tools/ppc_mini.py'), os.path.join(t, 'tools'))
-        p = os.path.join(t, 'app/me1_src', name)
+        p = os.path.join(t, 'app/me2nx_src', name)
         with open(p) as f: s = f.read()
         if s.count(there) != 1: return f'{s.count(there)} times in the source'
         with open(p, 'w') as f: f.write(s.replace(there, instead))

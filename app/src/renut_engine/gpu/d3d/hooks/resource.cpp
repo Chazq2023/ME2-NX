@@ -1710,6 +1710,6 @@ BANJO_RENUT_HOOK_RAW(sub_82227010) {
 }
 
 // ---------------------------------------------------------------------------
-// Occlusion queries (Issue sub_82228F58, GetData sub_82229158) are app/me1_src/me1_occlusion.cpp
+// Occlusion queries (Issue sub_82228F58, GetData sub_82229158) are app/me2nx_src/me2nx_occlusion.cpp
 // (2026-12-29, gpu-occlusion: real answers from host queries, after Lazarus's me2_occlusion.cpp).
 // ---------------------------------------------------------------------------

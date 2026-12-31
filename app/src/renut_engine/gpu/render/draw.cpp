@@ -68,7 +68,7 @@
 // Catmull-Rom bicubic (bicubic_ps, 5 bilinear reads), RCAS after each of the three (renut_fsr_sharpness).
 // DAO-NX (2026-12-29, gpu-fsr-shadows; the user: "one upscaler + sharpener instead of being able to switch", then, after
 // trying Snapdragon GSR 1 on the console, "lets keep FSR"): DAO keeps FSR 1 EASU + RCAS (BuiltInConfig). The L+R+Minus
-// cycle of gpu-upscale-cost is gone: that chord opens DAO's options menu now (me1_options_menu.cpp).
+// cycle of gpu-upscale-cost is gone: that chord opens DAO's options menu now (me2nx_options_menu.cpp).
 REXCVAR_DEFINE_INT32(me2_renut_ui_upscale, 1, "ME2/Renderer",
                      "Final pass upscale with me2_renut_ui_tonemap_low: 0 = FSR 1 EASU, 1 = bilinear, 2 = bicubic")
     .range(0, 2)
@@ -97,18 +97,18 @@ REXCVAR_DEFINE_INT32(banjo_renut_diag_draw_log_s, 0, "Banjo/Renut",
                      "Diagnostic: this many seconds after the first draw, log every draw of the next two frames "
                      "([drawlog]: shaders, counts, target, state; 0 = off)");
 // DAO-NX (2026-12-28, phase 6 diagnostics): run 12 drew DAO's particles and UI but none of its meshes.
-// me1_diag_raster_cycle: L+R+Minus (the SDK's input_diag_cycle_shortcut, g_rex_diag_cycle) steps through raster modes
+// me2nx_diag_raster_cycle: L+R+Minus (the SDK's input_diag_cycle_shortcut, g_rex_diag_cycle) steps through raster modes
 // ORed into mgr_renut_diag_raster_override: 0 as the game sets it, 1 colour draws' depth func ALWAYS (32), 2 no culling
-// (2), 3 no depth test and no culling (1 | 2). me1_diag_draw_log_every_s: banjo_renut_diag_draw_log_s's capture again
+// (2), 3 no depth test and no culling (1 | 2). me2nx_diag_draw_log_every_s: banjo_renut_diag_draw_log_s's capture again
 // every this many seconds, one frame each (0: once, two frames).
-REXCVAR_DEFINE_BOOL(me1_diag_raster_cycle, false, "ME1/Diagnostics",
+REXCVAR_DEFINE_BOOL(me2nx_diag_raster_cycle, false, "ME2/Diagnostics",
                     "L+R+Minus steps the raster mode: as set, colour depth ALWAYS, no culling, no depth and no culling")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_BOOL(me1_diag_draw_log_trace, false, "ME1/Diagnostics",
+REXCVAR_DEFINE_BOOL(me2nx_diag_draw_log_trace, false, "ME2/Diagnostics",
                     "banjo_renut_diag_draw_log_s: log the draws of the frames banjo_renut_diag_resolve_trace traces, "
                     "with their targets, viewport, vertex inputs and first vertex shader constants")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_INT32(me1_diag_draw_log_every_s, 0, "ME1/Diagnostics",
+REXCVAR_DEFINE_INT32(me2nx_diag_draw_log_every_s, 0, "ME2/Diagnostics",
                      "banjo_renut_diag_draw_log_s: log one frame's draws again every this many seconds (0: once)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 extern "C" std::atomic<uint32_t> g_rex_diag_cycle;  // sdk/src/input/switch/switch_input_driver.cpp
@@ -119,12 +119,12 @@ extern "C" std::atomic<uint32_t> g_rex_diag_cycle;  // sdk/src/input/switch/swit
 // pass shows the scene as the first N left it: with the meshes, the reload or the passes after lose them; without, they
 // were drawn black or the resolve lost them.
 // DAO-NX (2026-12-28, run 16): see EdramDepthReloadLocked.
-REXCVAR_DEFINE_BOOL(me1_renut_edram_depth_reload, true, "ME1/Renderer",
+REXCVAR_DEFINE_BOOL(me2nx_renut_edram_depth_reload, true, "ME2/Renderer",
                     "After a draw that writes a depth resolve's words through a colour view over a depth target's "
                     "EDRAM (DAO's EDRAM reload), fill that depth target from the resolve's depth, as the console's "
                     "shared EDRAM does. Off: particles draw through walls and the depth of field blurs everything")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_STRING(me1_diag_keep_resolve, "", "ME1/Diagnostics",
+REXCVAR_DEFINE_STRING(me2nx_diag_keep_resolve, "", "ME2/Diagnostics",
                       "\"VA:N\": with L+R+Minus pressed an odd number of times, resolves into texture VA after its "
                       "first N of a frame are left out, so later passes sample what the first N wrote");
 REXCVAR_DEFINE_INT32(mgr_renut_diag_raster_override, 0, "MGR/Diagnostics",
@@ -174,13 +174,13 @@ REXCVAR_DEFINE_BOOL(me2_renut_fixed16_resolve_range, true, "ME2/Renderer",
                     "Resolves of 16_16 / 16_16_16_16 (fixed point) targets take the target's -32...32 range: 5 is "
                     "added to the exponent bias. Off = the bias alone (as before 2026-11-14)");
 // ME1-NX (2026-12-30, run 6): what a target can hold on the Xbox 360, given to the pixel shaders (OutputBounds).
-REXCVAR_DEFINE_BOOL(me1_renut_output_clamp, true, "ME1/Renderer",
+REXCVAR_DEFINE_BOOL(me2nx_renut_output_clamp, true, "ME2/Renderer",
                     "Hold what pixel shaders write to the range of the game's render target before the blending (the HDR "
                     "scene: 0 to 31.875, alpha 0 to 1), as the Xbox 360 does. Off = whatever the host target holds")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_BOOL(me1_renut_diag_blur, false, "ME1/Diagnostics",
+REXCVAR_DEFINE_BOOL(me2nx_renut_diag_blur, false, "ME2/Diagnostics",
                     "Log the constants of Mass Effect's motion blur pass and the draws into its velocity target, once a "
-                    "second ('[me1-blur]' lines)")
+                    "second ('[me2nx-blur]' lines)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(me2_renut_resolve_fuse_exp_bias, true, "ME2/Renderer",
                     "Apply exponent bias during compatible single-sample deko3d color resolves, avoiding the "
@@ -1536,7 +1536,7 @@ void ZcullAfterDepthBindLocked(plume::RenderCommandList *cmd) {
 
 bool BindTargets(const Targets &t) {
   if (banjo::renut_gpu::ResolveTraceOn() && FrameDumpBeforeTargetsLocked(t.color_count ? t.colors[0] : nullptr))
-    g_bound.framebuffer = nullptr;  // ME1-NX (me1_diag_frame_dump)
+    g_bound.framebuffer = nullptr;  // ME1-NX (me2nx_diag_frame_dump)
   if (t.depth && t.depth->handed)
     DepthHandOverBeforeBindLocked(t.depth, nullptr, 0);  // banjo-nx (2026-10-19, banjo_deko3d_depth_handover)
   for (uint32_t i = 0; i < t.color_count; ++i)  // me2-nx-deko (2026-11-06, me2_renut_color_handover)
@@ -3883,7 +3883,7 @@ PipelineKey MakeKey(const GuestDevice &device, const ShaderRecord *vs, const Sha
     }
   }
   u32 raster_override = REXCVAR_GET(mgr_renut_diag_raster_override);
-  static const bool raster_cycle = REXCVAR_GET(me1_diag_raster_cycle);  // DAO-NX (2026-12-28, see the cvar)
+  static const bool raster_cycle = REXCVAR_GET(me2nx_diag_raster_cycle);  // DAO-NX (2026-12-28, see the cvar)
   if (raster_cycle) {
     static constexpr u32 kCycleBits[4] = {0, 32, 2, 1 | 2};
     raster_override |= kCycleBits[g_rex_diag_cycle.load(std::memory_order_relaxed) % 4];
@@ -5058,10 +5058,10 @@ void DrawLog(const DrawCall &call, const Geometry &geometry, const ShaderRecord 
   static const int32_t at = REXCVAR_GET(banjo_renut_diag_draw_log_s);
   if (at <= 0)
     return;
-  // DAO-NX (2026-12-28, me1_diag_draw_log_trace): the frames banjo_renut_diag_resolve_trace traces, so the draws and
+  // DAO-NX (2026-12-28, me2nx_diag_draw_log_trace): the frames banjo_renut_diag_resolve_trace traces, so the draws and
   // the trace's target changes, clears and resolves come in one order; with each draw its targets' addresses, the
   // viewport, the vertex inputs and the first vertex shader constants.
-  static const bool with_trace = REXCVAR_GET(me1_diag_draw_log_trace);
+  static const bool with_trace = REXCVAR_GET(me2nx_diag_draw_log_trace);
   if (with_trace) {
     if (!banjo::renut_gpu::ResolveTraceOn())
       return;
@@ -5118,8 +5118,8 @@ void DrawLog(const DrawCall &call, const Geometry &geometry, const ShaderRecord 
   static uint64_t first_frame = 0;
   static uint32_t ordinal = 0;
   static uint64_t ordinal_frame = 0;
-  // DAO-NX (2026-12-28): me1_diag_draw_log_every_s, a capture of one frame again every that many seconds.
-  static const int32_t every = REXCVAR_GET(me1_diag_draw_log_every_s);
+  // DAO-NX (2026-12-28): me2nx_diag_draw_log_every_s, a capture of one frame again every that many seconds.
+  static const int32_t every = REXCVAR_GET(me2nx_diag_draw_log_every_s);
   static const uint64_t frames = every > 0 ? 1 : 2;
   static auto next = start + std::chrono::seconds(at);
   const uint64_t frame = TextureFrameLocked();
@@ -5149,7 +5149,7 @@ void DrawLog(const DrawCall &call, const Geometry &geometry, const ShaderRecord 
             export_count);
 }
 
-// DAO-NX (2026-12-28, me1_renut_edram_depth_reload): EDRAM depth reload.
+// DAO-NX (2026-12-28, me2nx_renut_edram_depth_reload): EDRAM depth reload.
 // DAO's EDRAM reload (ps 56025D01573147B6, after the scene's two-tile resolve) writes the resolved scene colour to the 1x
 // target and, through a second colour target over the depth target's EDRAM (the same view: RB_SURFACE_INFO and base),
 // the depth resolve's words (with the depth tiles' 40-pixel half swap). On the console that is the depth target's
@@ -5160,7 +5160,7 @@ void DrawLog(const DrawCall &call, const Geometry &geometry, const ShaderRecord 
 // resolve's float depth (depth_restore_ps; its stencil is left as it is).
 void EdramDepthReloadLocked(const GuestDevice &device, u32 texture_mask, const Targets &targets,
                             const PipelineKey &key) {
-  static const bool on = REXCVAR_GET(me1_renut_edram_depth_reload);
+  static const bool on = REXCVAR_GET(me2nx_renut_edram_depth_reload);
   if (!on || targets.color_count < 2)
     return;
   HostSurface *z = nullptr;
@@ -5185,7 +5185,7 @@ void EdramDepthReloadLocked(const GuestDevice &device, u32 texture_mask, const T
   static uint32_t failed = 0;
   if (!d) {
     if (LogLimited(failed, 4))
-      RGPU_WARN("[me1] EDRAM depth reload: a draw writes over depth target {:08X}'s view but reads no depth resolve's "
+      RGPU_WARN("[me2nx] EDRAM depth reload: a draw writes over depth target {:08X}'s view but reads no depth resolve's "
                 "words (texture slots {:08X})", z->guest_va, texture_mask);
     return;
   }
@@ -5203,7 +5203,7 @@ void EdramDepthReloadLocked(const GuestDevice &device, u32 texture_mask, const T
   }
   if (slot == kInvalidDescriptor) {
     if (LogLimited(failed, 4))
-      RGPU_WARN("[me1] EDRAM depth reload into {:08X}: depth resolve {:08X} has no depth to read", z->guest_va,
+      RGPU_WARN("[me2nx] EDRAM depth reload into {:08X}: depth resolve {:08X} has no depth to read", z->guest_va,
                 d->guest_va);
     return;
   }
@@ -5224,7 +5224,7 @@ void EdramDepthReloadLocked(const GuestDevice &device, u32 texture_mask, const T
     pipeline = s.device->createGraphicsPipeline(desc);
     if (!pipeline) {
       if (LogLimited(failed, 4))
-        RGPU_WARN("[me1] EDRAM depth reload: no pipeline for depth format {}", int(z->format));
+        RGPU_WARN("[me2nx] EDRAM depth reload: no pipeline for depth format {}", int(z->format));
       return;
     }
     pipeline->setName("me1 EDRAM depth reload");
@@ -5260,7 +5260,7 @@ void EdramDepthReloadLocked(const GuestDevice &device, u32 texture_mask, const T
   ++z->writes;
   static uint32_t logged = 0;
   if (LogLimited(logged, 4))
-    RGPU_INFO("[me1] EDRAM depth reload: depth target {:08X} ({}x{}, host {}x{}) filled from depth resolve {:08X} "
+    RGPU_INFO("[me2nx] EDRAM depth reload: depth target {:08X} ({}x{}, host {}x{}) filled from depth resolve {:08X} "
               "({}x{}, {})", z->guest_va, z->width, z->height, host.right, host.bottom, d->guest_va, source_w, source_h,
               d->handed_from || d->held_current ? "a handed image" : "its own target");
   if (banjo::renut_gpu::ResolveTraceOn())
@@ -5277,7 +5277,7 @@ void EdramDepthReloadLocked(const GuestDevice &device, u32 texture_mask, const T
 // format (7e3 is 16-bit float here) would keep negative colours and alphas above 1. 16-bit fixed targets hold -32...32
 // on the Xenos and their host images -1...1: left to the host.
 void OutputBounds(const HostSurface *target, float (&bounds)[4]) {
-  static const bool on = REXCVAR_GET(me1_renut_output_clamp);
+  static const bool on = REXCVAR_GET(me2nx_renut_output_clamp);
   constexpr float kMax = std::numeric_limits<float>::max();
   float lowest = -kMax, colour = kMax, alpha = kMax;
   if (on && target) {
@@ -5300,7 +5300,7 @@ void OutputBounds(const HostSurface *target, float (&bounds)[4]) {
   bounds[3] = 0.0f;
 }
 
-// me1_renut_diag_blur: Unreal's motion blur (pixel shader 84AF2A9047E38101) takes a pixel's movement from the velocity
+// me2nx_renut_diag_blur: Unreal's motion blur (pixel shader 84AF2A9047E38101) takes a pixel's movement from the velocity
 // target where a moving mesh wrote one, else from its depth and last frame's camera (c6-c9). Once a second its
 // constants, and the draws into the 16_16 target since the pass before (those on the full path; a repeat of the draw
 // before is not seen here).
@@ -5329,7 +5329,7 @@ void DiagBlurDraw(const FloatConstants &ps, const d3d::Device &dev, uint64_t ps_
       const auto *w = reinterpret_cast<const be_u32 *>(&dev.m_Constants.TextureFetch[r]);
       fetch += fmt::format(" t{}={:08X}/{:08X}", r, u32(w[1]), u32(w[3]));
     }
-    RGPU_INFO("[me1-blur] {} draws into the velocity target (color info {:08X}) since the pass before;{};{}",
+    RGPU_INFO("[me2nx-blur] {} draws into the velocity target (color info {:08X}) since the pass before;{};{}",
               velocity_draws, velocity_info, line, fetch);
   }
   velocity_draws = 0;
@@ -5807,7 +5807,7 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
     const uint64_t missing = !vs->entry ? vs->hash : ps->hash;
     if (seen.size() < 200 && std::find(seen.begin(), seen.end(), missing) == seen.end()) {
       seen.push_back(missing);
-      RGPU_WARN("[me1-missing] draws with {} {:016X} are not drawn (not in the shader table; vs {:016X}, ps {:016X})",
+      RGPU_WARN("[me2nx-missing] draws with {} {:016X} are not drawn (not in the shader table; vs {:016X}, ps {:016X})",
                 !vs->entry ? "vertex shader" : "pixel shader", missing, vs->hash, ps ? ps->hash : 0);
     }
   }
@@ -6132,7 +6132,7 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
   sc.resolution_scale = targets.scale.Factor();
   std::memcpy(sc.pixel_origin, viewport.pixel_origin, sizeof(sc.pixel_origin));  // Renut upstream 574b488
   OutputBounds(targets.color_count ? targets.colors[0] : nullptr, sc.output_bounds);  // ME1-NX (run 6)
-  static const bool diag_blur = REXCVAR_GET(me1_renut_diag_blur);
+  static const bool diag_blur = REXCVAR_GET(me2nx_renut_diag_blur);
   if (diag_blur)
     DiagBlurDraw(DrawFloatConstants(device_state, replay, true), dev, draw_ps_hash, targets);
   if (call.primitive == kPointList) {
@@ -6343,7 +6343,7 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
                   sc.alpha_test_func);
     bias = g_key_bias;
   }
-  // DAO-NX (2026-12-29, round 31, me1_deko3d_exp_spec): no exponent adjust in the texture words of the draw's fetches
+  // DAO-NX (2026-12-29, round 31, me2nx_deko3d_exp_spec): no exponent adjust in the texture words of the draw's fetches
   // (FillTextures, bits 20-25): kKeyNoExpAdjust, the pixel shader's constant 913 (pass expspec drops each fetch's
   // 2^adjust scale). A reused key keeps it while the words agree; when they do not, the key changes and the pipeline is
   // looked up again (and the next draw reuses this key).
@@ -6681,7 +6681,7 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
     FinishMemExportLocked(s, exports, export_count, export_offsets);
     g_bound.framebuffer = nullptr;  // the copies end any render pass
   }
-  // DAO-NX (2026-12-28, me1_renut_edram_depth_reload): before the fast path's state (it unbinds the draw's).
+  // DAO-NX (2026-12-28, me2nx_renut_edram_depth_reload): before the fast path's state (it unbinds the draw's).
   if (targets.color_count > 1)
     EdramDepthReloadLocked(device, texture_mask, targets, key);  // texture fetch slots (fetch_mask: vertex fetches)
 #if defined(PLUME_DEKO3D)
@@ -6790,7 +6790,7 @@ void ForgetVertexDeclarationLocked(u32 declaration_va) {
 
 void AdvanceStreamCacheFrameLocked() {
   if (banjo::renut_gpu::ResolveTraceOn()) {
-    FrameDumpEndLocked();  // ME1-NX (me1_diag_frame_dump)
+    FrameDumpEndLocked();  // ME1-NX (me2nx_diag_frame_dump)
     ForgetRepeatLocked();
     g_bound = {};
   }
@@ -7531,7 +7531,7 @@ void ClearStateLocked(const u8 *device_state, u32 flags, const ClearRect *rect,
       kind = (kind ^ v) * 0x100000001B3ull;
     if (seen.size() < 24 && std::find(seen.begin(), seen.end(), kind) == seen.end()) {
       seen.push_back(kind);
-      RGPU_INFO("[me1-clear] flags {:X}, {} colour targets (format {}), depth {}, {}x{}, rect {},{}-{},{}: {} {} {} {}, z {}",
+      RGPU_INFO("[me2nx-clear] flags {:X}, {} colour targets (format {}), depth {}, {}x{}, rect {},{}-{},{}: {} {} {} {}, z {}",
                 flags, targets.color_count, targets.color_count ? int(targets.colors[0]->format) : 0,
                 targets.depth ? 1 : 0, targets.width, targets.height, clear_rect.left, clear_rect.top, clear_rect.right,
                 clear_rect.bottom, color[0], color[1], color[2], color[3], depth);
@@ -8040,7 +8040,7 @@ std::shared_ptr<const OcclusionDepthGrid> OcclusionDepthLatest() {
 }
 
 namespace {
-// DAO-NX (2026-12-28, me1_diag_keep_resolve): true for a resolve to leave out (see the cvar).
+// DAO-NX (2026-12-28, me2nx_diag_keep_resolve): true for a resolve to leave out (see the cvar).
 bool DiagKeepResolveSkip(u32 dest_texture_va, u32 flags) {
   struct Config {
     u32 va = 0;
@@ -8048,7 +8048,7 @@ bool DiagKeepResolveSkip(u32 dest_texture_va, u32 flags) {
   };
   static const Config config = [] {
     Config c;
-    const std::string text = REXCVAR_GET(me1_diag_keep_resolve);
+    const std::string text = REXCVAR_GET(me2nx_diag_keep_resolve);
     if (text.empty())
       return c;
     char *end = nullptr;
@@ -8125,11 +8125,11 @@ void ResolveStateLocked(const u8 *device_state, u32 flags, const ClearRect *sour
                 u32(desc->SurfaceInfo), u32(desc->ColorInfo), u32(desc->Format), u32(desc->Size), surface->guest_va,
                 u32(surface->scale.code), u32(surface->format), surface->writes);
     if (FrameDumpSurfaceLocked(surface, fmt::format("before its resolve into {:08X}", dest_texture_va)))
-      g_bound.framebuffer = nullptr;  // ME1-NX (me1_diag_frame_dump)
+      g_bound.framebuffer = nullptr;  // ME1-NX (me2nx_diag_frame_dump)
   }
   if (DiagKeepResolveSkip(dest_texture_va, flags)) {
     if (banjo::renut_gpu::ResolveTraceOn())
-      RGPU_INFO("[trace]   left out (me1_diag_keep_resolve)");
+      RGPU_INFO("[trace]   left out (me2nx_diag_keep_resolve)");
     return;
   }
   plume::RenderCommandList *cmd = s.command_list;

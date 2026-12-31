@@ -2,7 +2,7 @@
 """Extracts an Xbox 360 game disc image (.iso, XDVDFS) into a folder and prints the information of its default.xex.
 
 Pure Python 3.8+, no dependencies and no external extraction tool. Stage 1 of the build: the result,
-assets/game_root, is the game folder that app/me1_manifest.toml and the console build read.
+assets/game_root, is the game folder that app/me2nx_manifest.toml and the console build read.
 
 Usage:
     python3 tools/extract_iso.py "path/to/Mass Effect.iso"                 extract into assets/game_root
@@ -31,8 +31,8 @@ XDVDFS_MAGIC = b"MICROSOFT*XBOX*MEDIA"
 ATTR_DIRECTORY = 0x10
 # Not the game: padding for the disc layout (1,653 .jnk files, 464 MB) and the console's own system update.
 SKIP = ("FillerFiles/", "$SystemUpdate/")
-ME1_TITLE_ID = 0x4D5307E8         # Mass Effect (Xbox 360)
-ME1_TESTED_MEDIA_ID = 0x38575660  # the disc this port is built and tested with (README, "Supported editions")
+ME2NX_TITLE_ID = 0x4D5307E8         # Mass Effect (Xbox 360)
+ME2NX_TESTED_MEDIA_ID = 0x38575660  # the disc this port is built and tested with (README, "Supported editions")
 MAX_DIRECTORY_BYTES = 256 << 20     # a directory table larger than this is a damaged image
 
 # Offsets where the game partition starts, by disc type (the volume descriptor is 32 sectors further).
@@ -241,16 +241,16 @@ def print_xex_info(path):
             print("  Default stack size    : %s bytes" % f"{optional[0x00020200]:,}")
 
     print()
-    if title_id == ME1_TITLE_ID and media_id == ME1_TESTED_MEDIA_ID:
+    if title_id == ME2NX_TITLE_ID and media_id == ME2NX_TESTED_MEDIA_ID:
         print("  >> Mass Effect (Xbox 360), media ID %08X: the disc this port is tested with. Good."
               % media_id)
-    elif title_id == ME1_TITLE_ID:
+    elif title_id == ME2NX_TITLE_ID:
         print("  >> Mass Effect (Xbox 360), but media ID %08X: the port is only tested with %08X; this disc"
               " may not work (see the README, \"Supported editions\")."
-              % (media_id, ME1_TESTED_MEDIA_ID))
+              % (media_id, ME2NX_TESTED_MEDIA_ID))
     elif title_id is not None:
         print("  >> Note: this port is Mass Effect (Title ID %08X); this executable has %08X."
-              % (ME1_TITLE_ID, title_id))
+              % (ME2NX_TITLE_ID, title_id))
     print("The image base address and the entry point are the numbers the manifest and the overrides refer to.")
 
 

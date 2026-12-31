@@ -1,0 +1,24 @@
+# ME2-NX: the "optimised" codegen flavour for Mass Effect 2, included by me2nx_manifest.toml. Root keys only (they must
+# stay outside any table). These are ME1-NX's options (through DAO2-NX from Lazarus, whose app/codegen_flavor.toml
+# measures each one):
+#   - cr0-cr7, ctr, xer and the lwarx reservation as C++ locals; skip_msr; dform_disp_split; fctiwz / fcti / div inline;
+#   - non_volatile_as_local (r14-r31, f14-f31, v14-v31/v64-v127 as locals) and elide_lr_stores. A function that reads one
+#     of these registers before writing it needs share_registers in me2nx_overrides.toml: tools/read_before_write.py on
+#     code generated with these options lists them;
+#   - the flush-mode options (fp_*), exact by the SDK's tests.
+cr_as_local = true
+ctr_as_local = true
+xer_as_local = true
+reserved_as_local = true
+skip_msr = true
+dform_disp_split = true
+fctiwz_inline = true
+non_volatile_as_local = true
+elide_lr_stores = true
+fp_moves_modeless = true
+fp_compares_modeless = true
+fp_mode_lookahead = true
+fp_mode_lookahead_past_branch = false
+fcti_inline = true
+fp_copy_pairs = true
+div_inline = true

@@ -25,7 +25,7 @@ the game and the status are in [docs/plan.md](docs/plan.md). Folders and address
 
 ## Names
 
-`me1_*` is this port's own code and settings. `sa2`, `mgr`, `me2` and `banjo` names come from the ports this one
+`me2nx_*` is this port's own code and settings. `sa2`, `mgr`, `me2` and `banjo` names come from the ports this one
 descends from and are kept (the generated files' prefix is `sa2`). Comments marked "DAO-NX (date)" or "DA2-NX (date)"
 describe the Dragon Age games: the addresses and numbers in them are not Mass Effect's.
 
@@ -35,7 +35,7 @@ describe the Dragon Age games: the addresses and numbers in them are not Mass Ef
 - `python3 tools/extract_iso.py <iso>` (`--list`, `--xex-only`, `--info`), `python3 tools/stfs_extract.py <package> <dir>`
 - `bash tools/mac/codegen.sh`: the program to C++ (`POST_CODEGEN=0`: without the optimisation steps)
 - `python3 tools/find_missed_entries.py --toml`: functions only a pointer reaches, as overrides
-- `python3 tools/me1_extract_shaders.py [--dlc folder]`: the packages' shaders into `out/shaders/dump/`; then
+- `python3 tools/me2nx_extract_shaders.py [--dlc folder]`: the packages' shaders into `out/shaders/dump/`; then
   `bash tools/mac/build_shaders.sh` (hours: there are 30,000)
-- `python3 tools/me1_dlc_store.py <folder with the DLC packages>`: the DLC as packs for the SD card
+- `python3 tools/me2nx_dlc_store.py <folder with the DLC packages>`: the DLC as packs for the SD card
 - `bash tools/mac/build_switch.sh`: the NRO

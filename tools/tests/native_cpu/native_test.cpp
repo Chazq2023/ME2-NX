@@ -1,6 +1,6 @@
-// app/me1_src/me1_native_cpu.cpp itself, with stand-ins for the SDK (stub/), as a library for native_test.py. The game
+// app/me2nx_src/me2nx_native_cpu.cpp itself, with stand-ins for the SDK (stub/), as a library for native_test.py. The game
 // functions it calls go to the interpreter there.
-#include "../../../app/me1_src/me1_native_cpu.cpp"
+#include "../../../app/me2nx_src/me2nx_native_cpu.cpp"
 
 namespace {
 using GameCode = void (*)(uint32_t address, PPCContext* ctx);
@@ -38,7 +38,7 @@ GAME(82B5FE38) GAME(82B5F1C0) GAME(82B5F288) GAME(82B5F8D8) GAME(82B60B18) GAME(
 GAME(82303830) GAME(82248CC0) GAME(8230B728) GAME(822FE7B0) GAME(82210970) GAME(82389648) GAME(82AC4AF0)
 
 extern "C" void set_game(GameCode f) { g_game = f; }
-extern "C" void set_helpers(int n) { me1_native_gc_helpers = n; }
+extern "C" void set_helpers(int n) { me2nx_native_gc_helpers = n; }
 extern "C" int native(uint32_t address, uint8_t* base, PPCContext* ctx) {
   switch (address) {
     case 0x82B5FE38: sub_82B5FE38(*ctx, base); return 1;
@@ -78,11 +78,11 @@ extern "C" int packer_memory(int first, int cases, int* no_room) {
       sizes[i][0] = upto(i < 3 ? width : i < 6 ? 12 : 30);
       sizes[i][1] = upto(i < 3 ? 12 : i < 6 ? height : 30);
     }
-    me1::Packer old;
+    me2nx::Packer old;
     for (int step = 0; step < 150; ++step) {
       const int* size = sizes[r() % 12];
       two = one;
-      me1::Packer fresh;
+      me2nx::Packer fresh;
       int32_t x = 0, y = 0, fresh_x = 0, fresh_y = 0;
       const bool placed = old.Place(one.data(), kPacker, width, height, size[0], size[1], Host{one.data()}, x, y);
       const bool wanted =

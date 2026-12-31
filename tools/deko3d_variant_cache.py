@@ -52,7 +52,7 @@ def _fnv_library():
                 made = f'{lib}.{os.getpid()}'
                 subprocess.run([cc, '-O2', '-shared', '-fPIC', '-o', made, source], check=True)
                 os.replace(made, lib)
-            _fnv = ctypes.CDLL(lib).me1_fnv1a64
+            _fnv = ctypes.CDLL(lib).me2nx_fnv1a64
             _fnv.argtypes = [ctypes.c_uint64, ctypes.c_char_p, ctypes.c_size_t]
             _fnv.restype = ctypes.c_uint64
         except (OSError, subprocess.CalledProcessError):
@@ -506,7 +506,7 @@ def main():
             # banjo_deko3d_light_branch on (constant 911 = 1, 2026-10-20, an A/B) too, for the pixel shaders that have it
             if prefix == 'ps' and not a.no_ab and any(cid == 911 for cid, _ in shader[1]):
                 sspecs += [{**s, 911: 1} for s in list(sspecs) if 908 not in s and 910 not in s]
-            # DAO-NX (2026-12-29, round 31): me1_deko3d_exp_spec's constant 913 = 1 too (render/pipeline.h
+            # DAO-NX (2026-12-29, round 31): me2nx_deko3d_exp_spec's constant 913 = 1 too (render/pipeline.h
             # kKeyNoExpAdjust: the draw's textures have no exponent adjust, nearly every draw), for the pixel shaders
             # that have it (pass expspec). Both: a draw with an adjust, and every draw while its specialised pipeline is
             # built, takes the one without it. Lists written before the key bit existed have none, so both are made.

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Translates assets/game_root/default.xex to C++ in app/generated/.
 # Takes ~7 minutes on an i7-9750H, then the flavour's post-codegen steps
-# (tools/post_codegen.py, ~15 minutes): the optimised flavour of app/me1_codegen_flavor.toml.
+# (tools/post_codegen.py, ~15 minutes): the optimised flavour of app/me2nx_codegen_flavor.toml.
 # POST_CODEGEN=0 skips them (the generator's output as is).
 #   bash tools/mac/codegen.sh
 # Output: app/generated/ (never committed), out/default_image.bin (the patched image), out/codegen.log
@@ -14,7 +14,7 @@ mkdir -p "$ROOT/out"
 cd "$ROOT/app"
 export REX_MAX_JUMP_TABLE_ENTRIES=1024
 export REXGLUE_DUMP_IMAGE="$ROOT/out/default_image.bin"
-if ! "$REXGLUE" codegen me1_manifest.toml > "$ROOT/out/codegen.log" 2>&1; then
+if ! "$REXGLUE" codegen me2nx_manifest.toml > "$ROOT/out/codegen.log" 2>&1; then
   tail -30 "$ROOT/out/codegen.log"
   echo "codegen failed, see out/codegen.log"
   exit 1

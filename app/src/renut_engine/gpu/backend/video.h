@@ -212,7 +212,7 @@ struct VideoState {
   std::unique_ptr<plume::RenderShader> fsr_rcas_ps;  // DAO-NX (2026-12-28): renut_fsr_sharpness
   std::unique_ptr<plume::RenderShader> bicubic_ps;  // DAO-NX (2026-12-28): me2_renut_ui_upscale 2
   std::unordered_map<uint32_t, std::unique_ptr<plume::RenderPipeline>> resolve_copy_pipelines;  // by format
-  // DAO-NX (2026-12-28, me1_renut_edram_depth_reload): draw.cpp EdramDepthReloadLocked, pipelines by depth format.
+  // DAO-NX (2026-12-28, me2nx_renut_edram_depth_reload): draw.cpp EdramDepthReloadLocked, pipelines by depth format.
   std::unique_ptr<plume::RenderShader> depth_restore_ps;
   std::unordered_map<uint32_t, std::unique_ptr<plume::RenderPipeline>> depth_restore_pipelines;
   std::unique_ptr<plume::RenderPipeline> depth_resolve_pipeline[2];

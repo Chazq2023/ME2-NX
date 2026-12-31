@@ -14,6 +14,7 @@
 #include "builders.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <unordered_set>
 
@@ -35,6 +36,9 @@ using rex::codegen::ppc::Disassemble;
 using rex::memory::load_and_swap;
 
 namespace rex::codegen {
+
+// Set once any function has a jump that is not resolved yet (never cleared): see notifyFunctionAdded.
+static std::atomic<bool> g_any_unresolved_jump{false};
 
 //=============================================================================
 // Utility
@@ -194,6 +198,7 @@ void FunctionNode::addJumpTable(JumpTable jt) {
 
 void FunctionNode::addUnresolvedJump(uint32_t site, uint32_t target, bool isCall,
                                      bool conditional) {
+  g_any_unresolved_jump.store(true, std::memory_order_relaxed);
   unresolvedJumps_.push_back({site, target, isCall, conditional});
 }
 
@@ -1289,6 +1294,9 @@ TargetKind FunctionGraph::classifyTarget(uint32_t target, uint32_t callerAddr,
 }
 
 void FunctionGraph::notifyFunctionAdded(FunctionNode* newFunction) {
+  // ME2-NX: nothing to resolve before the first scan: without this, registering .pdata's functions one by one walks all
+  // the earlier ones each time (43,693 in Mass Effect 2: a billion visits that find nothing).
+  if (!g_any_unresolved_jump.load(std::memory_order_relaxed)) return;
   for (auto& [base, node] : functions_) {
     if (node.get() != newFunction && node->isPending()) {
       node->tryResolveAgainst(newFunction);

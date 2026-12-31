@@ -132,7 +132,7 @@ __pycache__/
 *.pkg
 
 # --- Written by tools/mac/build_switch.sh at every build ---
-/app/me1_src/me1_build_stamp.h
+/app/me2nx_src/me2nx_build_stamp.h
 
 # The forwarder's loader, a clone of Forwarder-Mod (README, "The forwarder")
 /forwarder/loader/

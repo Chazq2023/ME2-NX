@@ -15,8 +15,8 @@ OUT="$ROOT/out/deko3d_tools"
 TAG=vulkan-sdk-1.4.304.0
 mkdir -p "$OUT"
 HOST=(-G Ninja -DCMAKE_BUILD_TYPE=Release
-      -DCMAKE_C_COMPILER="$ME1_LLVM/bin/clang" -DCMAKE_CXX_COMPILER="$ME1_LLVM/bin/clang++"
-      -DCMAKE_OSX_SYSROOT="$ME1_MACOS_SDK" -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld)
+      -DCMAKE_C_COMPILER="$ME2NX_LLVM/bin/clang" -DCMAKE_CXX_COMPILER="$ME2NX_LLVM/bin/clang++"
+      -DCMAKE_OSX_SYSROOT="$ME2NX_MACOS_SDK" -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld)
 
 if [ ! -d "$OUT/SPIRV-Cross-$TAG" ]; then
   git clone -q --depth 1 --branch "$TAG" https://github.com/KhronosGroup/SPIRV-Cross.git "$OUT/SPIRV-Cross-$TAG"

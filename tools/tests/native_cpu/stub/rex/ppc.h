@@ -1,4 +1,4 @@
-// Stand-ins for the SDK's headers: just what app/me1_src/me1_native_cpu.cpp uses.
+// Stand-ins for the SDK's headers: just what app/me2nx_src/me2nx_native_cpu.cpp uses.
 #pragma once
 #include <cstdint>
 union PPCRegister {

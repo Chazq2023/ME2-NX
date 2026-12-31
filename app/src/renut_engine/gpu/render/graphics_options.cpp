@@ -39,7 +39,7 @@ REXCVAR_DEFINE_STRING(renut_shadow_resolution, "Resolution", "Nuts&Bolts/Graphic
 // has far fewer texels than DAO's map of the whole scene. To be judged on the console.
 // Latched at every Swap (LatchGraphicsOptionsLocked), so the options menu (L+R+Minus) changes it while the game runs.
 // A number, not a string: the menu sets it on the UI thread while the render thread reads it.
-REXCVAR_DEFINE_INT32(me1_renut_shadow_quality, 0, "ME1/Renderer",
+REXCVAR_DEFINE_INT32(me2nx_renut_shadow_quality, 0, "ME2/Renderer",
                      "The shadow maps: 0 = normal (they follow the render resolution); 1 = low, half the console's size "
                      "(fewer pixels to draw, softer edges)")
     .range(0, 1);
@@ -117,13 +117,13 @@ struct Latched {
   bool full_ambient_occlusion = false;
   uint32_t min_anisotropy = 1;
   bool high_precision_post = true;
-  bool me1_shadow_low = false;  // me1_renut_shadow_quality
+  bool me2nx_shadow_low = false;  // me2nx_renut_shadow_quality
 };
 Latched g_latched;
 
-// Unreal's shadow depth target (me1_renut_shadow_quality): square, where the scene's depth is 1280x720 (or its two
+// Unreal's shadow depth target (me2nx_renut_shadow_quality): square, where the scene's depth is 1280x720 (or its two
 // tiles).
-bool IsMe1ShadowMap(const d3d::SurfaceDesc &desc) {
+bool IsMe2nxShadowMap(const d3d::SurfaceDesc &desc) {
   const u32 width = d3d::SurfaceWidth(u32(desc.Size)), height = d3d::SurfaceHeight(u32(desc.Size));
   return d3d::IsDepthFormat(desc.Format) && width == height && width >= 256;
 }
@@ -137,8 +137,8 @@ RenderScale LowShadowScale() {
 } // namespace
 
 bool LatchGraphicsOptionsLocked() {
-  const bool shadow_low_before = g_latched.me1_shadow_low;
-  g_latched.me1_shadow_low = REXCVAR_GET(me1_renut_shadow_quality) == 1;
+  const bool shadow_low_before = g_latched.me2nx_shadow_low;
+  g_latched.me2nx_shadow_low = REXCVAR_GET(me2nx_renut_shadow_quality) == 1;
   const std::string &shadows = REXCVAR_GET(renut_shadow_resolution);
   g_latched.shadow_follows_resolution = shadows == "Resolution" || shadows.empty();
   g_latched.shadow_scale = {};
@@ -157,7 +157,7 @@ bool LatchGraphicsOptionsLocked() {
   const int anisotropy = std::atoi(REXCVAR_GET(renut_anisotropic_filtering).c_str());
   g_latched.min_anisotropy = anisotropy >= 2 ? uint32_t(anisotropy) : 1;
   g_latched.high_precision_post = REXCVAR_GET(renut_post_process_precision) != "Game";
-  return g_latched.me1_shadow_low != shadow_low_before;
+  return g_latched.me2nx_shadow_low != shadow_low_before;
 }
 
 RenderScale SurfaceRenderScale(const d3d::SurfaceDesc &desc, RenderScale resolution) {
@@ -176,7 +176,7 @@ RenderScale SurfaceRenderScale(const d3d::SurfaceDesc &desc, RenderScale resolut
   if (unscaled > 0 && d3d::SurfaceWidth(u32(desc.Size)) <= u32(unscaled) &&
       d3d::SurfaceHeight(u32(desc.Size)) <= u32(unscaled))
     return RenderScale{};
-  if (g_latched.me1_shadow_low && IsMe1ShadowMap(desc))
+  if (g_latched.me2nx_shadow_low && IsMe2nxShadowMap(desc))
     return LowShadowScale();
   return resolution;
 }

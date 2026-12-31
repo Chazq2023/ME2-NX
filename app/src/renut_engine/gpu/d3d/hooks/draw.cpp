@@ -756,7 +756,7 @@ void QueueHostResolve(u32 device, u32 flags, const ClearRect *rect, u32 dest_tex
 // resolves each tile under SetPredication sub_82AA4228 and then ends): BeginTiling and EndTiling are ME2's own too,
 // around the host's tiled targets (SetTilingExtentLocked / SetTilesLocked, as N&B's native hooks above do).
 
-// ME1-NX (2026-12-30): Mass Effect's addresses (tools/me1_d3d_map.py; DA2's in parentheses). XDK 4802 has N&B's
+// ME1-NX (2026-12-30): Mass Effect's addresses (tools/me2nx_d3d_map.py; DA2's in parentheses). XDK 4802 has N&B's
 // signatures, as DAO's and DA2's: DrawIndexedVertices has BaseVertexIndex, ClearF passes its Stencil on to the clear, and
 // Resolve has DestLevel, DestSliceOrFace and pParameters. Mass Effect draws its scene in predicated tiles (2x MSAA: 1280 x
 // 512 and 1280 x 208), so BeginTiling and EndTiling are hooked as DAO-NX hooks DAO's.

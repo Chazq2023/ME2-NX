@@ -5,7 +5,7 @@
 // to single freezes of 0.8-1.1 s ("most 1130 ms" Swap to Swap, only 5-10 frames late otherwise), and the stack
 // sampler's report could not say what the threads did in them: nothing handed it the long frames. Here:
 //
-// - me1_diag_spike_ms: a frame (Swap to Swap on the Swap's thread, the frame observer of sa2_renut_pacing.cpp) at least
+// - me2nx_diag_spike_ms: a frame (Swap to Swap on the Swap's thread, the frame observer of sa2_renut_pacing.cpp) at least
 //   this long gets a "[spike]" line: the frames before it and what happened since the previous Swap (the game's file
 //   reads and opens with their time inside the SD calls; run 21 had no shader compiles in play). On the
 //   Switch its interval also goes to the stack sampler (RexSwitchPerfHitch): with switch_profile_stacks on,
@@ -24,7 +24,7 @@
 #include <rex/logging.h>
 #include <rex/platform.h>
 
-#include "me1_frame_diag.h"
+#include "me2nx_frame_diag.h"
 #include "renut_engine/gpu/banjo_renut_deko3d.h"
 #include "renut_engine/gpu/banjo_renut_tuning.h"
 #include "renut_engine/gpu/overlay/app_integration.h"
@@ -42,13 +42,13 @@ extern "C" void RexSwitchPerfThreadsSince(char *out, size_t size, double min_ms)
 extern "C" void RexIoTotals(uint64_t *reads, uint64_t *bytes, uint64_t *us_reads, uint64_t *opens, uint64_t *us_opens);
 extern std::atomic<uint64_t> g_sa2_game_frames;  // src/sa2_capture.cpp: counted at each Swap
 
-REXCVAR_DEFINE_INT32(me1_diag_spike_ms, 45, "ME1/Diagnostics",
+REXCVAR_DEFINE_INT32(me2nx_diag_spike_ms, 45, "ME2/Diagnostics",
                      "A frame at least this long (Swap to Swap) gets a [spike] line and, on the Switch, goes to the "
                      "stack sampler's \"during the hitches\" section; 0 = off (the [frames] line stays)")
     .range(0, 100000)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
-REXCVAR_DEFINE_BOOL(me1_diag_spike_threads, false, "ME1/Diagnostics",
+REXCVAR_DEFINE_BOOL(me2nx_diag_spike_threads, false, "ME2/Diagnostics",
                     "A [spike] line also says which threads were busy in that frame (Switch; one kernel call a thread "
                     "and frame)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
@@ -78,7 +78,7 @@ struct State {
 };
 State g_state;  // the Swap's thread only
 
-// gpu-fsr-shadows (2026-12-28): the options menu's frame counter (me1_show_fps): the frames of the last half second.
+// gpu-fsr-shadows (2026-12-28): the options menu's frame counter (me2nx_show_fps): the frames of the last half second.
 struct Counter {
   bool init = false;
   Clock::time_point start{};
@@ -109,7 +109,7 @@ void CountFrame(Clock::time_point now, double frame_ms) {
 }
 
 void OnFrame(double work_ms, double sleep_ms) {
-  static const int32_t spike_ms = REXCVAR_GET(me1_diag_spike_ms);
+  static const int32_t spike_ms = REXCVAR_GET(me2nx_diag_spike_ms);
   State &s = g_state;
   const auto now = Clock::now();
   CountFrame(now, work_ms + sleep_ms);  // the whole frame, the pacing's sleep included
@@ -119,7 +119,7 @@ void OnFrame(double work_ms, double sleep_ms) {
   const auto builds = renut::gpu::RenderThreadBuildTotals();
   char threads[320] = "";
 #if REX_PLATFORM_SWITCH
-  static const bool spike_threads = REXCVAR_GET(me1_diag_spike_threads);
+  static const bool spike_threads = REXCVAR_GET(me2nx_diag_spike_threads);
   if (spike_threads)
     RexSwitchPerfThreadsSince(spike_ms > 0 && work_ms >= double(spike_ms) ? threads : nullptr, sizeof(threads), 2.0);
 #endif
@@ -177,7 +177,7 @@ void OnFrame(double work_ms, double sleep_ms) {
     return;
   const double secs = std::chrono::duration<double>(now - s.window_start).count();
   REXLOG_INFO("[frames] {:.1f} s: {} frames, {:.2f} ms a frame Swap to Swap; over 34 ms {}, over 50 ms {}, over 67 ms "
-              "{}, over 100 ms {}, over 250 ms {}, worst {:.1f} ms; {} spike lines ({} not logged, me1_diag_spike_ms "
+              "{}, over 100 ms {}, over 250 ms {}, worst {:.1f} ms; {} spike lines ({} not logged, me2nx_diag_spike_ms "
               "{}); file reads {} ({:.1f} MB, {:.1f} ms inside the SD calls), opens {} ({:.1f} ms)",
               secs, s.frames, s.frames ? s.work_sum / double(s.frames) : 0.0, s.over34, s.over50, s.over67,
               s.over100, s.over250, s.worst, s.spikes - s.spikes_dropped, s.spikes_dropped, spike_ms,
@@ -197,9 +197,9 @@ struct RegisterObserver {
 
 }  // namespace
 
-namespace me1::frames {
+namespace me2nx::frames {
 Summary Latest() {
   return {g_shown_fps.load(std::memory_order_relaxed), g_shown_ms.load(std::memory_order_relaxed),
           g_shown_worst.load(std::memory_order_relaxed)};
 }
-}  // namespace me1::frames
+}  // namespace me2nx::frames

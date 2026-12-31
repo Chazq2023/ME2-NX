@@ -15,7 +15,7 @@
 #   2. each optimised shader's default variant compiled by uam (the PC build of the console's) -> glsl_opt_dksh/
 #   3. the GLSL package (deko3d_glsl.bin) from glsl_opt (tools/renut_release_shaders.py)
 #   4. deko3d_shaders.bin: the default variants, and the variants of every pipeline the game drew with in the pipeline
-#      lists under out/shaders/pipeline_lists/ (the console's /switch/me1-nx/pipeline_list.bin, copied with the user's
+#      lists under out/shaders/pipeline_lists/ (the console's /switch/me2-nx/pipeline_list.bin, copied with the user's
 #      OK), compiled by tools/deko3d_variant_cache.py as the renderer specialises them, so none is compiled during play
 #   5. all of them in one compressed file (tools/deko3d_pack_cache.c), which the console reads into memory at the start
 # Output (game data): app/out/renut_switch_release/deko3d_shaders_all.bin, what later builds add to, and in its sd/

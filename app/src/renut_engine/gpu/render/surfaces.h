@@ -153,7 +153,7 @@ HostSurface *FindHostSurfaceLocked(u32 surface_va);
 // pitch, samples and scale), in another host format: on the console one
 // memory, so what a clear writes through one is what the others then hold.
 void ColorAliasesLocked(const HostSurface *surface, std::vector<HostSurface *> &out);
-// DAO-NX (2026-12-28, me1_renut_edram_depth_reload): the depth target over the same EDRAM view as colour target 'color'
+// DAO-NX (2026-12-28, me2nx_renut_edram_depth_reload): the depth target over the same EDRAM view as colour target 'color'
 // (the same RB_SURFACE_INFO, the same base in the low 12 bits of its colour / depth info) at its scale, if there is one.
 HostSurface *DepthTargetOverLocked(const HostSurface *color);
 // me2-nx-deko (2026-10-25): for a 4x colour view, the single-sample colour view over the same EDRAM (same base and

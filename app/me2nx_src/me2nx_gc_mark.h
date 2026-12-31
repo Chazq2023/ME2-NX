@@ -1,5 +1,5 @@
 // ME1-NX (2026-12-30): the reachability pass of Unreal's garbage collection, natively and on several cores
-// (me1_native_cpu.cpp has the hook and why). No game or SDK headers, so that the test (tools/tests/native_cpu) builds
+// (me2nx_native_cpu.cpp has the hook and why). No game or SDK headers, so that the test (tools/tests/native_cpu) builds
 // it alone and compares it with the game's own PowerPC code.
 //
 // WHAT THE GAME DOES [sub_82302410(array, keep flags)], from its code
@@ -32,7 +32,7 @@
 #include <thread>
 #include <vector>
 
-namespace me1 {
+namespace me2nx {
 
 struct GcGlobals {
   uint32_t first = 0;                               // the first object that can be collected
@@ -679,4 +679,4 @@ class GcPass {
   Worker workers_[kMaxWorkers];
 };
 
-}  // namespace me1
+}  // namespace me2nx

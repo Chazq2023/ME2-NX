@@ -1,4 +1,4 @@
-// ME1-NX (2026-12-30): Scaleform's rectangle packer, natively (me1_native_cpu.cpp has the hook and why). No game or SDK
+// ME1-NX (2026-12-30): Scaleform's rectangle packer, natively (me2nx_native_cpu.cpp has the hook and why). No game or SDK
 // headers, so that the test (tools/tests/native_cpu) builds it alone and compares it with the game's own PowerPC code.
 //
 // The game's search [sub_82B5FE38(packer, x, y, width, height)]: the first anchor where the rectangle is free (inside
@@ -17,7 +17,7 @@
 #include <cstring>
 #include <vector>
 
-namespace me1 {
+namespace me2nx {
 
 // A rectangle covers x1 <= x < x2, y1 <= y < y2.
 struct PackRect {
@@ -232,4 +232,4 @@ class Packer {
   std::vector<Size> failed_;
 };
 
-}  // namespace me1
+}  // namespace me2nx

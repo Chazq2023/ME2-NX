@@ -20,11 +20,11 @@ The check:
     A piece with no reference cannot be reached through a pointer, and may be a switch case: it is left out.
 
   python3 tools/find_missed_entries.py [--image out/default_image.bin] [--gen app/generated/default]
-      [--overrides app/me1_overrides.toml] [--toml] [--all]
+      [--overrides app/me2nx_overrides.toml] [--toml] [--all]
 
 --no-gen works without generated code (the first codegen passes of a new game): the registered functions are taken to be
 .pdata's and every `bl` target. It reports more than the codegen misses, because the codegen finds some leaves itself.
---toml prints override lines, leaving out addresses me1_overrides.toml already has. --all also lists the pieces
+--toml prints override lines, leaving out addresses me2nx_overrides.toml already has. --all also lists the pieces
 with no reference (not for the overrides).
 """
 import argparse
@@ -147,7 +147,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--image', default=os.path.join(root, 'out', 'default_image.bin'))
     ap.add_argument('--gen', default=os.path.join(root, 'app', 'generated', 'default'))
-    ap.add_argument('--overrides', default=os.path.join(root, 'app', 'me1_overrides.toml'))
+    ap.add_argument('--overrides', default=os.path.join(root, 'app', 'me2nx_overrides.toml'))
     ap.add_argument('--toml', action='store_true')
     ap.add_argument('--no-gen', action='store_true')
     ap.add_argument('--all', action='store_true')

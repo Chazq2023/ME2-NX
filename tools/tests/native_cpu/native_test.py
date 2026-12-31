@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The game's own PowerPC code against the native versions (app/me1_src/me1_native_cpu.cpp), on random data.
+"""The game's own PowerPC code against the native versions (app/me2nx_src/me2nx_native_cpu.cpp), on random data.
 
   python3 tools/tests/native_cpu/native_test.py [--image out/default_image.bin] [--seconds 15] [--only gc|purge|packer|objects|names|copies]
 

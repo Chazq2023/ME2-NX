@@ -29,7 +29,7 @@ struct RenderScale {
 #if defined(PLUME_DEKO3D)
   // DAO-NX (2026-12-29, the user: shadows "0.25x if its set to low"): on deko3d code 5 is 1/4 instead of 4x, which the
   // Switch never renders (renut_shadow_resolution and the full-resolution ambient occlusion are off on deko3d,
-  // graphics_options.cpp). Only DAO's sun shadow map uses it (me1_renut_shadow_quality). Of DAO's shaders only the EDRAM
+  // graphics_options.cpp). Only DAO's sun shadow map uses it (me2nx_renut_shadow_quality). Of DAO's shaders only the EDRAM
   // reload (56025D01573147B6) has the factor table, and it never reads the shadow map; its code 5 entry still says 4.0.
   static constexpr uint32_t kNumerators[kCount] = {1, 2, 3, 2, 3, 1, 1, 4};
   static constexpr uint32_t kDenominators[kCount] = {1, 3, 2, 1, 4, 4, 2, 3};

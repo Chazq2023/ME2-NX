@@ -9,7 +9,7 @@ the very blob CreateVertexShader / CreatePixelShader receive: big-endian, 0x102A
 virtual (header) size at +4 and the microcode size at +8. So the game's shaders can be converted on the computer from the
 disc, with no capture run.
 
-  python3 tools/me1_extract_shaders.py [--game assets/game_root] [--dlc folder ...] [--out out/shaders/dump] [--only TEXT]
+  python3 tools/me2nx_extract_shaders.py [--game assets/game_root] [--dlc folder ...] [--out out/shaders/dump] [--only TEXT]
 
 --only TEXT: only the packages whose path holds TEXT (a small set for a quick test); may be repeated.
 Needs the xxhash package (pip install xxhash; the toolchain venv of tools/mac/env.sh has it).

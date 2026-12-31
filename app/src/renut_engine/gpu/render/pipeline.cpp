@@ -94,14 +94,14 @@ REXCVAR_DEFINE_DOUBLE(me2_renut_occlusion_depth_bias_clamp, 2.0e-4, "ME2/Rendere
     .range(0.0, 1.0)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 // DAO-NX (2026-12-29, round 31): render/pipeline.h kKeyNoExpAdjust, tools/deko3d_glsl_opt.py pass expspec.
-REXCVAR_DEFINE_BOOL(me1_deko3d_exp_spec, true, "ME1/Renderer",
+REXCVAR_DEFINE_BOOL(me2nx_deko3d_exp_spec, true, "ME2/Renderer",
                     "Draws whose textures have no exponent adjust (nearly all) get pixel shaders without the 2^adjust "
                     "scale of each fetch (constant 913 of the deko3d GLSL); off: the scale is read at every pixel")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
-// ME1-NX (2026-12-30): Mass Effect has 30,135 shaders, too many to prepare at the start (me1_startup_prewarm); a level
+// ME1-NX (2026-12-30): Mass Effect has 30,135 shaders, too many to prepare at the start (me2nx_startup_prewarm); a level
 // load makes some hundreds of them a while before their first draw.
-REXCVAR_DEFINE_BOOL(me1_shader_preload, true, "ME1/Renderer",
+REXCVAR_DEFINE_BOOL(me2nx_shader_preload, true, "ME2/Renderer",
                     "deko3d: when the game makes a pixel shader, a worker reads its generic variants from the DKSH cache "
                     "(when it has no pipeline to build), so the first draw with it does not wait for the SD card")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
@@ -110,9 +110,9 @@ REXCVAR_DECLARE(int32_t, mgr_renut_diag_raster_override);
 
 namespace renut::gpu {
 
-// DAO-NX (2026-12-29, round 31): me1_deko3d_exp_spec (render/pipeline.h kKeyNoExpAdjust).
+// DAO-NX (2026-12-29, round 31): me2nx_deko3d_exp_spec (render/pipeline.h kKeyNoExpAdjust).
 bool ExpSpecOn() {
-  static const bool on = REXCVAR_GET(me1_deko3d_exp_spec);
+  static const bool on = REXCVAR_GET(me2nx_deko3d_exp_spec);
   return on;
 }
 
@@ -755,7 +755,7 @@ bool DecodeRecord(const char *data, size_t size, Job &job) {
     std::memset(job.key.bool_mask, 0, sizeof(job.key.bool_mask));
     std::memset(job.key.bool_values, 0, sizeof(job.key.bool_values));
   }
-  // DAO-NX (round 31): kKeyNoExpAdjust stays, as the draws make it (off with me1_deko3d_exp_spec).
+  // DAO-NX (round 31): kKeyNoExpAdjust stays, as the draws make it (off with me2nx_deko3d_exp_spec).
   job.key.reserved &= kKeyDynamicBias | (ExpSpecOn() ? kKeyNoExpAdjust : 0u);  // a pipeline of the draws that set
                                                                                // their bias stays one
   job.hash = HashKey(job.key);
@@ -1160,7 +1160,7 @@ struct Prebuild {
   std::vector<std::unique_ptr<Job>> jobs;
   std::unordered_map<uint64_t, std::vector<Job *>> by_hash;
   std::deque<Job *> queue;       // shaders all made; may have been claimed since
-  std::deque<uint64_t> preload;  // ME1-NX (me1_shader_preload): pixel shaders just made, taken when 'queue' is empty
+  std::deque<uint64_t> preload;  // ME1-NX (me2nx_shader_preload): pixel shaders just made, taken when 'queue' is empty
   // The shaders the game has made, and the jobs waiting for each of the others.
   std::unordered_set<const ShaderCacheEntry *> loaded;
   std::unordered_map<const ShaderCacheEntry *, std::vector<Job *>> waiting;
@@ -1173,7 +1173,7 @@ struct Prebuild {
   std::unordered_map<const ShaderCacheEntry *, std::unique_ptr<plume::RenderShader>> shaders;
 };
 Prebuild g_prebuild;
-std::atomic<uint64_t> g_preload_shaders{0}, g_preload_variants{0};  // ME1-NX (me1_shader_preload), for the 10 s report
+std::atomic<uint64_t> g_preload_shaders{0}, g_preload_variants{0};  // ME1-NX (me2nx_shader_preload), for the 10 s report
 void StartWorkersLocked();
 
 plume::RenderShader *PrebuildShader(const ShaderCacheEntry *entry) {
@@ -1669,9 +1669,9 @@ void PipelineShaderLoaded(const ShaderCacheEntry *entry, bool pixel) {
   if (!g_prebuild.loaded.insert(entry).second)
     return;
 #if defined(PLUME_DEKO3D)
-  // ME1-NX (me1_shader_preload): not vertex shaders: their variant depends on the pixel shader they are drawn with, and
+  // ME1-NX (me2nx_shader_preload): not vertex shaders: their variant depends on the pixel shader they are drawn with, and
   // there are only 227.
-  static const bool preload = REXCVAR_GET(me1_shader_preload);
+  static const bool preload = REXCVAR_GET(me2nx_shader_preload);
   if (preload && IsDeko3D() && pixel) {
     g_prebuild.preload.push_back(entry->hash);
     StartWorkersLocked();

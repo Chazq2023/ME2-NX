@@ -284,7 +284,7 @@ constexpr u32 kDeviceOffsetIsTitleProcess = 10764;    // KeGetCurrentProcessType
 constexpr u32 kDeviceOffsetBehaviorFlags = 21912;     // Direct3D_CreateDevice arg 4
 
 // ME1-NX (2026-12-30): every device offset here and in d3d_native.h, hooks/ and render/ is Mass Effect's (XDK 4802):
-// DA2's fields in DA2's order, moved by the steps in tools/me1_d3d_map.py. The public part is 128 bytes earlier than in
+// DA2's fields in DA2's order, moved by the steps in tools/me2nx_d3d_map.py. The public part is 128 bytes earlier than in
 // the later XDKs. Older comments keep the older games' numbers.
 
 // Bound objects the Set* calls store in the CDevice-private area (guest VAs).

@@ -1,10 +1,11 @@
-// Mass Effect (Xbox 360, title 4D5307E8, version 0.0.0.21, no title update): application entry point.
+// Mass Effect 2 (Xbox 360, title 454108CE, version 0.0.0.1, no title update; both discs' programs are one):
+// application entry point.
 //
-// From DAO2-NX's da2_main.cpp (Dragon Age II), from DAO-NX's dao_main.cpp, from Lazarus's me2_main.cpp. The project is
-// still named "sa2" for the generated files (app/me1_manifest.toml).
+// From ME1-NX's me1_main.cpp (Mass Effect), from DAO2-NX's da2_main.cpp (Dragon Age II), from DAO-NX's dao_main.cpp, from Lazarus's me2_main.cpp. The project is
+// still named "sa2" for the generated files (app/me2nx_manifest.toml).
 //
-// The renderer takes over ME1's own Direct3D (RENUT_GAME_HOOKS, app/CMakeLists.txt; tools/me1_d3d_map.py). Built with
-// ME1_RENUT_GAME_HOOKS=OFF it starts but takes over no guest function, and the game stops at its first GPU fence.
+// The renderer takes over ME2's own Direct3D (RENUT_GAME_HOOKS, app/CMakeLists.txt; tools/me2nx_d3d_map.py). Built with
+// ME2NX_RENUT_GAME_HOOKS=OFF it starts but takes over no guest function, and the game stops at its first GPU fence.
 
 #include "generated/default/sa2_init.h"
 
@@ -30,8 +31,8 @@
 #include <rex/ui/keybinds.h>
 
 #include "cpu/sa2_enhancements.h"
-#include "me1_options_menu.h"
-#include "me1_switch_save.h"
+#include "me2nx_options_menu.h"
+#include "me2nx_switch_save.h"
 #include "me/sa2_render_mode.h"
 #include "renut_engine/gpu/banjo_renut_capture.h"
 #include "renut_engine/gpu/banjo_renut_select.h"
@@ -39,8 +40,8 @@
 #include "renut_engine/gpu/guest/guest_records.h"
 #include "renut_engine/gpu/overlay/app_integration.h"
 #include "sa2_capture.h"
-#if __has_include("me1_build_stamp.h")
-#include "me1_build_stamp.h"
+#if __has_include("me2nx_build_stamp.h")
+#include "me2nx_build_stamp.h"
 #endif
 #if REX_PLATFORM_SWITCH
 #include <imgui.h>
@@ -48,13 +49,13 @@
 #include "sa2_pgo.h"
 #endif
 
-REXCVAR_DEFINE_BOOL(me1_shared_input, true, "ME1 input", "Route all controllers to player 1 (the signed-in profile)")
+REXCVAR_DEFINE_BOOL(me2nx_shared_input, true, "ME2 input", "Route all controllers to player 1 (the signed-in profile)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 #if REX_PLATFORM_SWITCH
 // Lazarus (from masseffect-cinnamon): K = the hottest guest thread alone on core K once it uses over 60 % of a core.
 // Off: switch_main_core_thread (below) does the first part by the thread's name.
-REXCVAR_DEFINE_INT32(me1_exclusive_core, -1, "ME1",
+REXCVAR_DEFINE_INT32(me2nx_exclusive_core, -1, "ME2",
                      "Switch: K = game thread alone on core K; +20 = second-hottest guest thread at priority 0x2B; "
                      "+10 = light guest threads allowed on K; -1 = off")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
@@ -65,10 +66,10 @@ extern "C" void RexSwitchPerfExclusiveCore(int core);
 // them in memory, which it forgets when the game closes: the whole pack is read (90 MB, compressed; run 8 read them one
 // by one from the card, at every first shot, for want of this), and then every pipeline earlier sessions drew with is
 // built (pipeline_list.bin).
-REXCVAR_DEFINE_BOOL(me1_startup_prewarm, true, "ME1 cache",
+REXCVAR_DEFINE_BOOL(me2nx_startup_prewarm, true, "ME2 cache",
                     "Show the shader preparation screen and prepare every game shader before the game starts")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_BOOL(me1_startup_prewarm_background, false, "ME1 cache",
+REXCVAR_DEFINE_BOOL(me2nx_startup_prewarm_background, false, "ME2 cache",
                     "Prepare the shaders on a background thread while the game runs, without the preparation screen")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
@@ -80,9 +81,9 @@ struct ShaderPrewarmState {
 };
 ShaderPrewarmState g_shader_prewarm;
 
-class Me1ShaderPrewarmDialog final : public rex::ui::ImGuiDialog {
+class Me2nxShaderPrewarmDialog final : public rex::ui::ImGuiDialog {
  public:
-  explicit Me1ShaderPrewarmDialog(rex::ui::ImGuiDrawer* drawer) : ImGuiDialog(drawer) {}
+  explicit Me2nxShaderPrewarmDialog(rex::ui::ImGuiDrawer* drawer) : ImGuiDialog(drawer) {}
   void OnDraw(ImGuiIO& io) override {
     const uint32_t done = g_shader_prewarm.done.load(), total = g_shader_prewarm.total.load();
     const uint32_t compiled = g_shader_prewarm.compiled.load(), failed = g_shader_prewarm.failed.load();
@@ -93,13 +94,13 @@ class Me1ShaderPrewarmDialog final : public rex::ui::ImGuiDialog {
     ImGui::SetNextWindowSize(io.DisplaySize);
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.06f, 0.04f, 0.03f, 1));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0);
-    ImGui::Begin("##me1-shader-prewarm", nullptr,
+    ImGui::Begin("##me2nx-shader-prewarm", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
                      ImGuiWindowFlags_NoInputs);
     const float width = io.DisplaySize.x * 0.76f;
     ImGui::SetCursorPos(ImVec2(io.DisplaySize.x * 0.12f, io.DisplaySize.y * 0.34f));
     ImGui::BeginGroup();
-    ImGui::TextColored(ImVec4(0.85f, 0.25f, 0.2f, 1), "ME1-NX");
+    ImGui::TextColored(ImVec4(0.85f, 0.25f, 0.2f, 1), "ME2-NX");
     ImGui::Spacing();
     ImGui::TextUnformatted("PREPARING SHADERS");
     ImGui::Spacing();
@@ -135,15 +136,15 @@ class Me1ShaderPrewarmDialog final : public rex::ui::ImGuiDialog {
 }  // namespace
 #endif  // REX_PLATFORM_SWITCH
 
-class Me1App : public rex::ReXApp {
+class Me2nxApp : public rex::ReXApp {
  public:
   using rex::ReXApp::ReXApp;
 
   static std::unique_ptr<rex::ui::WindowedApp> Create(rex::ui::WindowedAppContext& ctx) {
-    return std::unique_ptr<Me1App>(new Me1App(ctx, "me1", PPCImageConfig));
+    return std::unique_ptr<Me2nxApp>(new Me2nxApp(ctx, "me2", PPCImageConfig));
   }
 
-  // Defaults under the user's me1.toml.
+  // Defaults under the user's me2.toml.
   std::string_view BuiltInConfig() const override {
     return "sa2_renderer = \"renut\"\n"
 #if REX_PLATFORM_SWITCH
@@ -152,14 +153,14 @@ class Me1App : public rex::ReXApp {
 #else
            "renut_gpu_backend = \"vulkan\"\n"
 #endif
-           "input_xbox_layout = true\nme1_shared_input = true\nlicense_mask = 0xFFFFFFFF\n"
+           "input_xbox_layout = true\nme2nx_shared_input = true\nlicense_mask = 0xFFFFFFFF\n"
            "sa2_renut_msaa = 0\n"
-           // A release writes no logs and measures nothing. To look for a problem, me1.toml: log_to_file = true (the log),
-           // and as needed switch_profile_report (threads, every 10 s), me1_diag_spike_threads (what every thread did in a
+           // A release writes no logs and measures nothing. To look for a problem, me2.toml: log_to_file = true (the log),
+           // and as needed switch_profile_report (threads, every 10 s), me2nx_diag_spike_threads (what every thread did in a
            // long frame), renut_gpu_profile = 10 with banjo_renut_diag_gpu_shaders (GPU time per pass and shader).
-           // LOG=1 bash tools/mac/build_switch.sh makes a test build, with the first of them and me1_diag_tick on.
-#if defined(ME1_TEST_LOG)
-           "log_to_file = true\nme1_diag_tick = true\nme1_diag_spike_threads = true\ninput_diag_triggers = true\n"
+           // LOG=1 bash tools/mac/build_switch.sh makes a test build, with the first of them and me2nx_diag_tick on.
+#if defined(ME2NX_TEST_LOG)
+           "log_to_file = true\nme2nx_diag_tick = true\nme2nx_diag_spike_threads = true\ninput_diag_triggers = true\n"
 #else
            "log_to_file = false\n"
 #endif
@@ -173,21 +174,21 @@ class Me1App : public rex::ReXApp {
            "sa2_render_height_handheld = 540\nsa2_render_height_docked = 720\n"
            "me2_renut_ui_height_handheld = 720\nme2_renut_ui_height_docked = 1080\n"
            "me2_renut_ui_upscale = 0\nrenut_fsr_sharpness = 0.2\n"
-           // L+R+Minus opens the options menu (me1_options_menu.cpp: shadows, render resolution, frame counter; touch or
-           // controller; Save writes them into me1.toml).
+           // L+R+Minus opens the options menu (me2nx_options_menu.cpp: shadows, render resolution, frame counter; touch or
+           // controller; Save writes them into me2.toml).
            "input_app_menu_shortcut = true\n"
            // The goal is a locked 30 fps: every frame released 1/30 s apart (me2_fps_limit, aligned to the display's
            // refreshes by banjo_display_sync).
            "me2_fps_limit = 30\n"
            // The hashes of the pixel shaders that begin the final pass (DA2: its gameplay tonemap): that pass stays at
            // the display's size when a menu draws after it. None yet for Mass Effect: to be read off the frame log.
-           "me1_renut_ui_sticky_starters = \"\"\n"
+           "me2nx_renut_ui_sticky_starters = \"\"\n"
            // The alpha test's function is part of the pipeline. Without it every pixel shader has a discard, also
            // those of opaque walls, and the GPU shades pixels before it knows whether they are hidden. Off in the ports
            // before this one (sa2-nx: a fault seen in the Ryujinx emulator; Lazarus: one variant a shader, so that none
            // is compiled in play); SvR2007-NX has it on, and tools/mac/package_shaders.sh compiles these variants.
            "banjo_deko3d_alpha_spec = true\n"
-           // The stack sampler (switch_profile_stacks and switch_profile_report, both off; me1.toml turns them on): Unreal's
+           // The stack sampler (switch_profile_stacks and switch_profile_report, both off; me2.toml turns them on): Unreal's
            // game thread, which begins at 82216EF0, and its rendering thread (8239D820) every 1 ms; only the stutters are
            // written, into logs/rex/rex_hitches.log (tools/hitch_report.py). It makes stutters of its own: every 10 s,
            // 80 ms (run 12).
@@ -218,12 +219,12 @@ class Me1App : public rex::ReXApp {
 
   void OnPostInitLogging() override {
     sa2::enh::Resolve();
-    REXLOG_INFO("[me1] Mass Effect (4D5307E8, version 0.0.0.21) on Renut; game hooks {}; built {} {}",
+    REXLOG_INFO("[me2nx] Mass Effect 2 (454108CE, version 0.0.0.1) on Renut; game hooks {}; built {} {}",
                 RENUT_GAME_HOOKS ? "on" : "OFF (no guest function taken over)", __DATE__, __TIME__);
-#if defined(ME1_BUILD_STAMP)
-    REXLOG_INFO("[me1] build stamp {}", ME1_BUILD_STAMP);
+#if defined(ME2NX_BUILD_STAMP)
+    REXLOG_INFO("[me2nx] build stamp {}", ME2NX_BUILD_STAMP);
 #else
-    REXLOG_INFO("[me1] build stamp: none (not a build script build)");
+    REXLOG_INFO("[me2nx] build stamp: none (not a build script build)");
 #endif
   }
 
@@ -231,14 +232,14 @@ class Me1App : public rex::ReXApp {
 #if REX_PLATFORM_SWITCH
     // Handheld: the official GPU 460.8 MHz profile (sa2_gpu_boost.cpp).
     sa2::enh::ApplyGpuBoost();
-    RexSwitchPerfExclusiveCore(REXCVAR_GET(me1_exclusive_core));
+    RexSwitchPerfExclusiveCore(REXCVAR_GET(me2nx_exclusive_core));
 #endif
     // Single player: every controller drives guest user 0, the signed-in profile.
     config.input_factory = [](bool tool_mode) -> std::unique_ptr<rex::system::IInputSystem> {
       auto input = rex::input::CreateDefaultInputSystem(tool_mode);
-      if (REXCVAR_GET(me1_shared_input)) {
+      if (REXCVAR_GET(me2nx_shared_input)) {
         input->SetDeviceAssignment(std::make_unique<rex::input::SharedAssignment>());
-        REXLOG_INFO("[me1-input] Shared player 1: all controllers use the signed-in profile");
+        REXLOG_INFO("[me2nx-input] Shared player 1: all controllers use the signed-in profile");
       }
       return input;
     };
@@ -259,25 +260,25 @@ class Me1App : public rex::ReXApp {
   }
 
 #if REX_PLATFORM_SWITCH
-  void OnConfigureFonts(ImFontAtlas* atlas) override { me1::options::AddFonts(atlas); }
+  void OnConfigureFonts(ImFontAtlas* atlas) override { me2nx::options::AddFonts(atlas); }
 
   void OnCreateDialogs(rex::ui::ImGuiDrawer* drawer) override {
-    if (banjo::renut_gpu::Active() && REXCVAR_GET(me1_startup_prewarm) && !REXCVAR_GET(me1_startup_prewarm_background))
-      prewarm_dialog_ = std::make_unique<Me1ShaderPrewarmDialog>(drawer);
+    if (banjo::renut_gpu::Active() && REXCVAR_GET(me2nx_startup_prewarm) && !REXCVAR_GET(me2nx_startup_prewarm_background))
+      prewarm_dialog_ = std::make_unique<Me2nxShaderPrewarmDialog>(drawer);
     // gpu-fsr-shadows: the options menu (L+R+Minus) and its frame counter.
-    me1::options::Install(drawer, config_path());
+    me2nx::options::Install(drawer, config_path());
   }
 
   // The options menu has the controller while it is open.
-  bool GameInputBlocked() const override { return me1::options::MenuOpen(); }
+  bool GameInputBlocked() const override { return me2nx::options::MenuOpen(); }
 
   // The guest starts once every shader is prepared; the preparation runs on its own thread (the UI thread keeps
   // drawing the screen), and its end does not depend on drawing.
   void LaunchModule() override {
     ReserveRendererGuestMemory();
     if (!prewarm_dialog_) {
-      if (banjo::renut_gpu::Active() && REXCVAR_GET(me1_startup_prewarm) &&
-          REXCVAR_GET(me1_startup_prewarm_background)) {
+      if (banjo::renut_gpu::Active() && REXCVAR_GET(me2nx_startup_prewarm) &&
+          REXCVAR_GET(me2nx_startup_prewarm_background)) {
         prewarm_worker_ = std::thread([] {
           banjo::renut_gpu::OnBackgroundThreadStart("shader preparation (background)");
           const auto t0 = std::chrono::steady_clock::now();
@@ -285,7 +286,7 @@ class Me1App : public rex::ReXApp {
           renut::gpu::PrewarmShaders([&](uint32_t d, uint32_t n, uint32_t c, uint32_t f) {
             done = d, total = n, compiled = c, failed = f;
           });
-          REXLOG_INFO("[me1-prewarm] background preparation: {} of {} shaders in {:.1f} s, {} compiled now, {} failed",
+          REXLOG_INFO("[me2nx-prewarm] background preparation: {} of {} shaders in {:.1f} s, {} compiled now, {} failed",
                       done, total, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(),
                       compiled, failed);
         });
@@ -293,7 +294,7 @@ class Me1App : public rex::ReXApp {
       ReXApp::LaunchModule();
       return;
     }
-    REXLOG_INFO("[me1-prewarm] Preparing shaders before guest launch");
+    REXLOG_INFO("[me2nx-prewarm] Preparing shaders before guest launch");
     window()->RequestPresenterUIPaintFromUIThread();
     prewarm_worker_ = std::thread([this] {
       renut::gpu::PrewarmShaders([](uint32_t done, uint32_t total, uint32_t compiled, uint32_t failed) {
@@ -314,7 +315,7 @@ class Me1App : public rex::ReXApp {
       }
       app_context().CallInUIThreadDeferred([this] {
         if (closing_) return;
-        REXLOG_INFO("[me1-prewarm] Shaders ready: {} of {}, {} compiled now, {} failed; launching game",
+        REXLOG_INFO("[me2nx-prewarm] Shaders ready: {} of {}, {} compiled now, {} failed; launching game",
                     g_shader_prewarm.done.load(), g_shader_prewarm.total.load(), g_shader_prewarm.compiled.load(),
                     g_shader_prewarm.failed.load());
         prewarm_dialog_.reset();
@@ -348,7 +349,7 @@ class Me1App : public rex::ReXApp {
   std::optional<rex::PathConfig> OnFinalizePaths(const rex::PathConfig& defaults,
                                                  std::function<void(rex::PathConfig)> resume) override {
     if (banjo::renut_gpu::Active() && !renut::gpu::StartRenderer(app_context(), [this] { return imgui_drawer(); })) {
-      throw std::runtime_error("ME1: failed to start the Renut graphics backend");
+      throw std::runtime_error("ME2: failed to start the Renut graphics backend");
     }
     return ReXApp::OnFinalizePaths(defaults, std::move(resume));
   }
@@ -356,14 +357,14 @@ class Me1App : public rex::ReXApp {
   void OnPostSetup() override {
     // Saves in the Switch's save data of the user picked at launch (HOME-menu forwarder only), before the game first
     // looks for them.
-    me1::switch_save::Setup(runtime());
+    me2nx::switch_save::Setup(runtime());
     sa2::enh::StartReport();
     sa2::render::RegisterKeys();
     if (banjo::renut_gpu::Active()) {
       sa2::capture::StartWithSource([](rex::ui::RawImage& image) { return renut::gpu::CaptureFrame(image); });
     }
 #if REX_PLATFORM_SWITCH
-    sa2::pgo::Start();  // PGO-instrumented builds only (ME1_PGO=generate); nothing otherwise
+    sa2::pgo::Start();  // PGO-instrumented builds only (ME2NX_PGO=generate); nothing otherwise
 #endif
     const auto path = rex::cvar::Query<std::string>("perf_log_csv");
     if (path.empty()) return;
@@ -380,12 +381,12 @@ class Me1App : public rex::ReXApp {
   void OnWindowFocusChanged(bool focused) override {
     if (focused) return;
     sa2::pgo::DumpNow();
-    me1::switch_save::CommitPending();
+    me2nx::switch_save::CommitPending();
   }
 #endif
 
   void OnShutdown() override {
-    me1::switch_save::Shutdown();
+    me2nx::switch_save::Shutdown();
 #if REX_PLATFORM_SWITCH
     sa2::pgo::Stop();
     // The background preparation uses the device: it stops (after its current shader) before the renderer goes.
@@ -394,7 +395,7 @@ class Me1App : public rex::ReXApp {
     prewarm_stop_.store(true, std::memory_order_release);
     if (prewarm_worker_.joinable()) prewarm_worker_.join();
     prewarm_dialog_.reset();
-    me1::options::Uninstall();
+    me2nx::options::Uninstall();
 #endif
     sa2::capture::Stop();
     if (banjo::renut_gpu::Active()) renut::gpu::ShutdownRenderer();
@@ -419,11 +420,11 @@ class Me1App : public rex::ReXApp {
 
 #if REX_PLATFORM_SWITCH
  private:
-  std::unique_ptr<Me1ShaderPrewarmDialog> prewarm_dialog_;
+  std::unique_ptr<Me2nxShaderPrewarmDialog> prewarm_dialog_;
   std::thread prewarm_worker_;
   std::atomic<bool> prewarm_stop_{false};
   bool closing_ = false;
 #endif
 };
 
-REX_DEFINE_APP(me1, Me1App::Create)
+REX_DEFINE_APP(me2, Me2nxApp::Create)

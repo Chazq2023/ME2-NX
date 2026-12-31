@@ -1,4 +1,4 @@
-# Mass Effect (Xbox 360, title 4D5307E8, version 0.0.0.21): static recompilation host application with Renut's
+# Mass Effect 2 (Xbox 360, title 454108CE, version 0.0.0.1): static recompilation host application with Renut's
 # Direct3D-level renderer. From Lazarus (Mass Effect 2, me2-nx-deko, from mgr-nx-deko v0.2.2).
 #
 # Run tools/mac/codegen.sh first: it writes generated/ (including generated/rexglue.cmake) from your own default.xex.
@@ -37,21 +37,21 @@ if(TARGET sa2_codegen)
 endif()
 
 # DAO2-NX (2026-12-29): ON: the hooks name DA2's own Direct3D (XDK 11775), and the Direct3D_CreateDevice hook checks
-# each function's code against me1_hook_map.h before it does anything.
-# Renut's hooks take over the game's own Direct3D (tools/me1_d3d_map.py, me1_hook_map.h, the
+# each function's code against me2nx_hook_map.h before it does anything.
+# Renut's hooks take over the game's own Direct3D (tools/me2nx_d3d_map.py, me2nx_hook_map.h, the
 # hooks in src/renut_engine/gpu/d3d/hooks). Off, the renderer runs (deko3d, overlay, presenter) without taking over any
 # guest function (src/renut_engine/gpu/banjo_renut_select.h), as milestone 1 did.
 # Only the renderer's object library and the app get it (below, after they exist), not the generated code: switching
 # it rebuilds the renderer alone.
-option(ME1_RENUT_GAME_HOOKS "Renut's Direct3D hooks take over the game's functions (ME1's hook map)" ON)
+option(ME2NX_RENUT_GAME_HOOKS "Renut's Direct3D hooks take over the game's functions (tools/me2nx_d3d_map.py)" ON)
 
 set(MGR_SOURCES
-    me1_src/me1_main.cpp
-    me1_src/me1_switch_save.cpp
-    me1_src/me1_frame_diag.cpp
-    me1_src/me1_options_menu.cpp
-    me1_src/me1_native_cpu.cpp
-    me1_src/me1_tick.cpp
+    me2nx_src/me2nx_main.cpp
+    me2nx_src/me2nx_switch_save.cpp
+    me2nx_src/me2nx_frame_diag.cpp
+    me2nx_src/me2nx_options_menu.cpp
+    me2nx_src/me2nx_native_cpu.cpp
+    me2nx_src/me2nx_tick.cpp
 )
 # Diagnostic: counting hooks on every function of the Direct3D range (tools/mgr_d3d_census.py writes the source).
 option(MGR_D3D_CENSUS "Count the calls of every Direct3D-range function per frame (diagnostic build)" OFF)
@@ -190,9 +190,9 @@ if(MGR_RENUT_RENDERER)
     if(NOT MGR_NATIVE_RENDERER)
         # DAO-NX (2026-12-28): Lazarus listed ~35 files of app/me2_src here (ME2's hooks: Umbra, UE3, PhysX, Wwise,
         # Scaleform menus, the ME1 import, hot natives). They hook ME2's functions and are left out; DAO's own game
-        # work goes in app/me1_src.
+        # work goes in app/me2nx_src.
         target_sources(sa2 PRIVATE
-            me1_src/me1_sa2_stubs.cpp
+            me2nx_src/me2nx_sa2_stubs.cpp
             src/sa2_capture.cpp
             src/profiler/sa2_thread_cycles_pc.cpp
             src/me/sa2_render_mode.cpp
@@ -201,7 +201,7 @@ if(MGR_RENUT_RENDERER)
             src/cpu/sa2_codegen_checks.cpp
             src/cpu/sa2_forms_selfcheck.cpp)
     endif()
-    target_include_directories(sa2 PRIVATE src src/me src/me/native me1_src "${REXSDK_DIR}/src/core")
+    target_include_directories(sa2 PRIVATE src src/me src/me/native me2nx_src "${REXSDK_DIR}/src/core")
     # ME2 (2026-10-31): the native LZX (me2_src/hot/n/n_8279B210.h) uses the SDK's libmspack lzxd (linked through rexruntime).
     target_include_directories(sa2 PRIVATE "${REXSDK_DIR}/thirdparty/libmspack/cabextract/mspack")
     # Linked directly: rexruntime has it PRIVATE, which the PC link does not carry over to sa2 (lzxd_* undefined).
@@ -210,9 +210,9 @@ if(MGR_RENUT_RENDERER)
     target_include_directories(sa2 PRIVATE "${REXSDK_DIR}/thirdparty/stb")
     include(cmake/mgr_renut_gpu.cmake)
 endif()
-foreach(_me1_hooks_target IN ITEMS sa2 mgr_renut_gpu)
-    if(TARGET ${_me1_hooks_target})
-        target_compile_definitions(${_me1_hooks_target} PRIVATE RENUT_GAME_HOOKS=$<BOOL:${ME1_RENUT_GAME_HOOKS}>)
+foreach(_me2nx_hooks_target IN ITEMS sa2 mgr_renut_gpu)
+    if(TARGET ${_me2nx_hooks_target})
+        target_compile_definitions(${_me2nx_hooks_target} PRIVATE RENUT_GAME_HOOKS=$<BOOL:${ME2NX_RENUT_GAME_HOOKS}>)
     endif()
 endforeach()
 
@@ -303,8 +303,8 @@ if(REXGLUE_PLATFORM_SWITCH)
         APPEND PROPERTY COMPILE_OPTIONS -O0)
     set_source_files_properties(generated/default/sa2_register.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
     # The icon is plain text made for this port (never the game's artwork).
-    rexglue_switch_add_nro(sa2 NAME "Mass Effect (ME1-NX)" AUTHOR "ME1-NX" VERSION "0.0.1"
-        ICON "${CMAKE_CURRENT_SOURCE_DIR}/../forwarder/icon_me1.jpg")
+    rexglue_switch_add_nro(sa2 NAME "Mass Effect 2 (ME2-NX)" AUTHOR "ME2-NX" VERSION "0.0.1"
+        ICON "${CMAKE_CURRENT_SOURCE_DIR}/../forwarder/icon_me2nx.jpg")
 endif()
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")

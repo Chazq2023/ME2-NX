@@ -7,21 +7,21 @@
 //
 // - L+R+Minus: the SDK's input driver presses F8 (input_app_menu_shortcut), bound here; pressed again, it closes the
 //   menu without saving.
-// - While the menu is open the game sees an untouched controller (Me1App::GameInputBlocked). The game keeps running:
+// - While the menu is open the game sees an untouched controller (Me2nxApp::GameInputBlocked). The game keeps running:
 //   nothing pauses it.
 // - A choice is only marked until Save, which applies every choice at once (the renderer reads them at its next frame),
-//   writes them into me1.toml (its other lines kept) and closes the menu. Close leaves everything as it was.
-// - The frame counter (me1_show_fps) is its own small window in the top-right corner, over the game.
+//   writes them into me2.toml (its other lines kept) and closes the menu. Close leaves everything as it was.
+// - The frame counter (me2nx_show_fps) is its own small window in the top-right corner, over the game.
 //
 // 2026-12-29 (gpu-scene-diag, the user: "we will start with your recommendation"): the frame counter also gives the
 // GPU's time a frame, and a "Performance test" row switches banjo_renut_ab_target between 0 and 19 (gpu-occlusion: real
 // occlusion culling off and on every 4 s; run 27's build hid every queried object instead, and had a "Filtering" test,
-// 20, that showed no cost). Save applies it for this session only: it is never written to me1.toml. Round 31: a third
+// 20, that showed no cost). Save applies it for this session only: it is never written to me2.toml. Round 31: a third
 // test, "CPU waits" (21: the game thread's polling with and without the SDK's yield back-off, switch_main_core_spin).
-// ME1-NX (2026-12-30): that row is out for the release; banjo_renut_ab_target in me1.toml still runs the tests.
+// ME1-NX (2026-12-30): that row is out for the release; banjo_renut_ab_target in me2.toml still runs the tests.
 //
 // 2026-12-29 (the user: "We also wanted to add dynamic resolution", "this should be an on/off toggle in our settings"):
-// a "Dynamic resolution" row (me1_dynamic_resolution, me1_dynamic_resolution.cpp: down to 480p handheld / 540p docked
+// a "Dynamic resolution" row (me2nx_dynamic_resolution, me2nx_dynamic_resolution.cpp: down to 480p handheld / 540p docked
 // while the GPU cannot keep 30 fps), off unless turned on, saved like the others; the frame counter shows the scene's
 // height while it is on. The user, the same day: "Might also be a good idea to add a toggle for FXAA on/off": an
 // "Anti-aliasing" row (me2_renut_fxaa, FXAA on the scene before FSR's upscale; on unless turned off; off saves ~1.4 ms
@@ -34,7 +34,7 @@
 //
 // The SDK's menus are recorded on the UI thread by Renut's overlay pump (app_integration.cpp, every 16 ms while one
 // exists) and drawn over the finished frame at Present; everything here runs on the UI thread.
-#include "me1_options_menu.h"
+#include "me2nx_options_menu.h"
 
 #include <algorithm>
 #include <atomic>
@@ -66,21 +66,21 @@
 
 #include <imgui.h>
 
-#include "me1_frame_diag.h"
+#include "me2nx_frame_diag.h"
 #include "me/sa2_render_mode.h"
 #include "renut_engine/gpu/banjo_renut_tuning.h"
 
-REXCVAR_DEFINE_BOOL(me1_show_fps, false, "ME1",
+REXCVAR_DEFINE_BOOL(me2nx_show_fps, false, "ME2",
                     "Show the frame rate and frame time in the top-right corner (the options menu, L+R+Minus)");
 
-REXCVAR_DECLARE(int32_t, me1_renut_shadow_quality);    // renut_engine/gpu/render/graphics_options.cpp
+REXCVAR_DECLARE(int32_t, me2nx_renut_shadow_quality);    // renut_engine/gpu/render/graphics_options.cpp
 REXCVAR_DECLARE(int32_t, sa2_render_height_handheld);  // me/sa2_render_mode.cpp
 REXCVAR_DECLARE(int32_t, sa2_render_height_docked);
-REXCVAR_DECLARE(bool, me1_dynamic_resolution);     // me1_dynamic_resolution.cpp
+REXCVAR_DECLARE(bool, me2nx_dynamic_resolution);     // me2nx_dynamic_resolution.cpp
 REXCVAR_DECLARE(bool, me2_renut_fxaa);             // renut_engine/gpu/render/textures.cpp
 REXCVAR_DECLARE(double, audio_boost_db);           // the SDK's audio/downmix.cpp
 
-namespace me1::options {
+namespace me2nx::options {
 
 namespace {
 
@@ -126,21 +126,21 @@ struct Boost {
 constexpr Boost kBoosts[] = {{"Off##boost", 0, "off"}, {"Medium##boost", 6, "+6 dB"}, {"High##boost", 10, "+10 dB"}};
 
 struct Choices {
-  int shadow = 0;          // me1_renut_shadow_quality: 0 normal, 1 low
+  int shadow = 0;          // me2nx_renut_shadow_quality: 0 normal, 1 low
   int32_t handheld = 540;  // sa2_render_height_handheld
   int32_t docked = 720;    // sa2_render_height_docked
-  bool fps = false;        // me1_show_fps
-  bool dynamic = false;    // me1_dynamic_resolution
+  bool fps = false;        // me2nx_show_fps
+  bool dynamic = false;    // me2nx_dynamic_resolution
   bool fxaa = true;        // me2_renut_fxaa
   int32_t boost_db = 0;    // audio_boost_db
 
   static Choices Current() {
     Choices c;
-    c.shadow = REXCVAR_GET(me1_renut_shadow_quality) == 1 ? 1 : 0;
+    c.shadow = REXCVAR_GET(me2nx_renut_shadow_quality) == 1 ? 1 : 0;
     c.handheld = REXCVAR_GET(sa2_render_height_handheld);
     c.docked = REXCVAR_GET(sa2_render_height_docked);
-    c.fps = REXCVAR_GET(me1_show_fps);
-    c.dynamic = REXCVAR_GET(me1_dynamic_resolution);
+    c.fps = REXCVAR_GET(me2nx_show_fps);
+    c.dynamic = REXCVAR_GET(me2nx_dynamic_resolution);
     c.fxaa = REXCVAR_GET(me2_renut_fxaa);
     c.boost_db = int32_t(std::lround(REXCVAR_GET(audio_boost_db)));
     return c;
@@ -149,11 +149,11 @@ struct Choices {
   // The configuration file's keys and values.
   std::vector<std::pair<std::string, std::string>> Entries() const {
     return {
-        {"me1_renut_shadow_quality", fmt::format("{}", shadow)},
+        {"me2nx_renut_shadow_quality", fmt::format("{}", shadow)},
         {"sa2_render_height_handheld", fmt::format("{}", handheld)},
         {"sa2_render_height_docked", fmt::format("{}", docked)},
-        {"me1_show_fps", fps ? "true" : "false"},
-        {"me1_dynamic_resolution", dynamic ? "true" : "false"},
+        {"me2nx_show_fps", fps ? "true" : "false"},
+        {"me2nx_dynamic_resolution", dynamic ? "true" : "false"},
         {"me2_renut_fxaa", fxaa ? "true" : "false"},
         {"audio_boost_db", fmt::format("{:.1f}", double(boost_db))},
     };
@@ -243,7 +243,7 @@ bool WriteConfig(const std::filesystem::path& path, const std::vector<std::pair<
   return true;
 }
 
-// The frame counter: the game's frames of the last half second (me1_frame_diag.cpp), top-right, ignoring input.
+// The frame counter: the game's frames of the last half second (me2nx_frame_diag.cpp), top-right, ignoring input.
 class FrameCounterDialog final : public rex::ui::ImGuiDialog {
  public:
   explicit FrameCounterDialog(rex::ui::ImGuiDrawer* drawer) : ImGuiDialog(drawer) {}
@@ -259,7 +259,7 @@ class FrameCounterDialog final : public rex::ui::ImGuiDialog {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f * unit, 5.0f * unit));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f * unit);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-    ImGui::Begin("##me1-frame-counter", nullptr,
+    ImGui::Begin("##me2nx-frame-counter", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav |
                      ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
                      ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing |
@@ -282,7 +282,7 @@ class FrameCounterDialog final : public rex::ui::ImGuiDialog {
                            " GPU %.1f ms", gpu_ms);
       }
       // Dynamic resolution on: the scene's height now.
-      if (const int32_t height = banjo::renut_gpu::Me1DynamicHeightNow(); height > 0) {
+      if (const int32_t height = banjo::renut_gpu::Me2nxDynamicHeightNow(); height > 0) {
         ImGui::SameLine();
         ImGui::Text(" %dp", int(height));
       }
@@ -339,13 +339,13 @@ class OptionsDialog final : public rex::ui::ImGuiDialog {
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 8.0f * unit);
     // 7 high: seven rows of 44 + 2 x 7 from y 74 end at 480; three lines of help text end near 554, Save starts at 568.
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(12.0f * unit, 7.0f * unit));
-    ImGui::Begin("##me1-options", nullptr,
+    ImGui::Begin("##me2nx-options", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
                      ImGuiWindowFlags_NoScrollWithMouse);
     PushFont(font);
     first_frame_ = false;
 
-    ImGui::TextColored(ImVec4(0.85f, 0.25f, 0.2f, 1.0f), "ME1-NX");
+    ImGui::TextColored(ImVec4(0.85f, 0.25f, 0.2f, 1.0f), "ME2-NX");
     ImGui::SameLine();
     ImGui::TextUnformatted("Options");
     ImGui::Separator();
@@ -475,7 +475,7 @@ class OptionsDialog final : public rex::ui::ImGuiDialog {
     const auto entries = choices_.Entries();
     for (const auto& [key, value] : entries) {
       if (!rex::cvar::SetFlagByName(key, value))
-        REXLOG_WARN("[me1-options] {} = {} not applied", key, value);
+        REXLOG_WARN("[me2nx-options] {} = {} not applied", key, value);
     }
     ShowFrameCounter(choices_.fps);
     std::string error;
@@ -486,7 +486,7 @@ class OptionsDialog final : public rex::ui::ImGuiDialog {
     for (const Boost& boost : kBoosts)
       if (boost.db == choices_.boost_db)
         boost_name = boost.name;
-    REXLOG_INFO("[me1-options] saved: shadows {}, handheld {}p, TV {}p, FXAA {}, dynamic resolution {}, audio boost {}, "
+    REXLOG_INFO("[me2nx-options] saved: shadows {}, handheld {}p, TV {}p, FXAA {}, dynamic resolution {}, audio boost {}, "
                 "frame rate {}; {}",
                 choices_.shadow ? "low" : "normal", choices_.handheld, choices_.docked, choices_.fxaa ? "on" : "off",
                 choices_.dynamic ? "on" : "off", boost_name, choices_.fps ? "shown" : "hidden",
@@ -506,11 +506,11 @@ void ToggleMenu() {
   if (g_menu) {
     // From the bind, on the UI thread between two ImGui frames: not inside the dialog's own Draw.
     delete g_menu;
-    REXLOG_INFO("[me1-options] closed (L+R+Minus)");
+    REXLOG_INFO("[me2nx-options] closed (L+R+Minus)");
     return;
   }
   g_menu = new OptionsDialog(g_drawer);
-  REXLOG_INFO("[me1-options] opened");
+  REXLOG_INFO("[me2nx-options] opened");
 }
 
 }  // namespace
@@ -538,14 +538,14 @@ void AddFonts(ImFontAtlas* atlas) {
 void Install(rex::ui::ImGuiDrawer* drawer, std::filesystem::path config_path) {
   g_drawer = drawer;
   g_config_path = std::move(config_path);
-  rex::ui::RegisterBind("bind_me1_options", "F8", "ME1 options menu (L+R+Minus on the Switch)", [] { ToggleMenu(); });
-  ShowFrameCounter(REXCVAR_GET(me1_show_fps));
-  REXLOG_INFO("[me1-options] L+R+Minus opens the options menu; frame counter {}; saves to {}",
-              REXCVAR_GET(me1_show_fps) ? "shown" : "hidden", g_config_path.string());
+  rex::ui::RegisterBind("bind_me2nx_options", "F8", "ME2 options menu (L+R+Minus on the Switch)", [] { ToggleMenu(); });
+  ShowFrameCounter(REXCVAR_GET(me2nx_show_fps));
+  REXLOG_INFO("[me2nx-options] L+R+Minus opens the options menu; frame counter {}; saves to {}",
+              REXCVAR_GET(me2nx_show_fps) ? "shown" : "hidden", g_config_path.string());
 }
 
 void Uninstall() {
-  rex::ui::UnregisterBind("bind_me1_options");
+  rex::ui::UnregisterBind("bind_me2nx_options");
   delete g_menu;
   g_counter.reset();
   g_drawer = nullptr;
@@ -555,4 +555,4 @@ bool MenuOpen() {
   return g_menu_open.load(std::memory_order_acquire);
 }
 
-}  // namespace me1::options
+}  // namespace me2nx::options

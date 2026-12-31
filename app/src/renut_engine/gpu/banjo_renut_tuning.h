@@ -81,19 +81,19 @@ extern Latched g_latched;
 extern std::atomic<bool> g_latched_ready;
 extern std::atomic<int> g_ab_off;
 // DAO-NX (2026-12-29): DAO's in-run A/B targets (banjo_renut_ab_target). 19: DAO's real occlusion queries (the off
-// half: every query answered visible, the behaviour before gpu-occlusion; app/me1_src/me1_occlusion.cpp). Run 27's
+// half: every query answered visible, the behaviour before gpu-occlusion; app/me2nx_src/me2nx_occlusion.cpp). Run 27's
 // gpu-scene-diag build answered them hidden in the off half instead (what culling could save at most). 20: the game's
 // anisotropic filtering (the off half: none; render/textures.cpp; run 27: no measurable cost).
-inline bool Me1OcclusionAbOff() { return g_ab_off.load(std::memory_order_relaxed) == 19; }
+inline bool Me2nxOcclusionAbOff() { return g_ab_off.load(std::memory_order_relaxed) == 19; }
 inline bool GameAnisotropyOn() { return g_ab_off.load(std::memory_order_relaxed) != 20; }
 // DAO-NX (2026-12-29): the GPU's time a frame over about the last half second, ms (0 before the first frame); any thread.
 float RecentGpuFrameMs();
 // ME1-NX (2026-12-30, run 6): the same over about the last four frames.
 float QuickGpuFrameMs();
-// DAO-NX (2026-12-29, me1_dynamic_resolution; app/me1_src/me1_dynamic_resolution.cpp): the scene's height for the
+// DAO-NX (2026-12-29, me2nx_dynamic_resolution; app/me2nx_src/me2nx_dynamic_resolution.cpp): the scene's height for the
 // mode, from the menu's 'chosen', at each Swap's latch (render thread); and the height it chose last (0 = off).
-int32_t Me1DynamicHeight(bool docked, int32_t chosen);
-int32_t Me1DynamicHeightNow();
+int32_t Me2nxDynamicHeight(bool docked, int32_t chosen);
+int32_t Me2nxDynamicHeightNow();
 // Swaps counted so far (StatsGameFrame); any thread.
 uint64_t GameFramesTotal();
 void LatchTuning();
@@ -346,7 +346,7 @@ void BeforePipelineBind(plume::RenderPipeline *pipeline);
 inline bool PoisonSlotsOn() { return Latch().poison_slots; }
 int DiagBuildDelayMs();
 void ResolveTraceFrameStart();  // banjo_renut_diag_resolve_trace: the render thread's frame boundary
-void NoteTiledScene();  // ME1-NX: this frame draws a tiled scene (me1_diag_trace_scene_frames)
+void NoteTiledScene();  // ME1-NX: this frame draws a tiled scene (me2nx_diag_trace_scene_frames)
 // banjo-nx (2026-10-19, render-thread proposal 22): inline (read per resolve, per bind and per target change).
 extern std::atomic<bool> g_trace_frame;
 inline bool ResolveTraceOn() { return g_trace_frame.load(std::memory_order_relaxed); }  // this frame is traced  // banjo_renut_diag_build_delay_ms (a test): a wait before every pipeline build

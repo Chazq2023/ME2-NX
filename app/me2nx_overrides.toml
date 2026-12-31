@@ -1,0 +1,6 @@
+# Mass Effect 2 (454108CE, 0.0.0.1, no title update): ReXGlue codegen overrides.
+#
+#   [functions]       - entry points static discovery missed
+#   [[switch_tables]] - jump tables it could not resolve; these go last (a [functions] line after one belongs to it)
+
+[functions]

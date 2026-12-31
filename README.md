@@ -16,7 +16,7 @@
 > [!IMPORTANT]
 > **We do not supply the game, and there is no download of it here.** This repository holds only the port's own code.
 > Every file that comes from the game (its data, the code translated from its program, its converted shaders and the
-> finished `me1.nro`) is made **on your own computer from your own legally obtained Xbox 360 copy** of *Mass Effect*.
+> finished `me2.nro`) is made **on your own computer from your own legally obtained Xbox 360 copy** of *Mass Effect*.
 > You extract your own game files; nobody can send them to you, and none may ever be added to this repository or attached
 > to a release.
 
@@ -93,7 +93,7 @@ NSPs (with sigpatches) for the forwarder.
 
 [Releases](../../releases) hold the **source code**, the **HOME-menu forwarder** (`ME1-NX-forwarder.nsp`) and the **sys-clk
 clock profile** (`sys-clk-config.ini`). None of them contains anything from the game: the forwarder is only a small loader
-that starts `sdmc:/switch/me1-nx/me1.nro`. **There is no `me1.nro` and there are no shader files to download**: you build
+that starts `sdmc:/switch/me2-nx/me2.nro`. **There is no `me2.nro` and there are no shader files to download**: you build
 those from your own game as described below.
 
 ## Building, step by step
@@ -104,7 +104,7 @@ with the toolchain in a folder next to the repository (the same one DAO-NX and D
 ```text
 some-folder/
   ├── ME1-NX/       ← this repository
-  └── toolchain/    ← created in step 0 (or set ME1_TOOLCHAIN to put it elsewhere)
+  └── toolchain/    ← created in step 0 (or set ME2NX_TOOLCHAIN to put it elsewhere)
 ```
 
 ### 0. The toolchain (once)
@@ -149,8 +149,8 @@ bash tools/mac/build_all.sh --disc "/path/to/Mass Effect.iso" \
                             --dlc "/path/to/folder/with/DLC packages"   # --dlc is optional
 ```
 
-It does steps 1 to 6 below for you and leaves **`out/release_sd/`**, laid out like the SD card's root (`switch/me1-nx/` with
-`me1.nro`, the shader files, `game_root/` and, with `--dlc`, the DLC). The first run takes **a few hours** on a 6-core
+It does steps 1 to 6 below for you and leaves **`out/release_sd/`**, laid out like the SD card's root (`switch/me2-nx/` with
+`me2.nro`, the shader files, `game_root/` and, with `--dlc`, the DLC). The first run takes **a few hours** on a 6-core
 laptop, about an hour and a half of it for the shaders. `bash tools/mac/progress.sh` in a second window shows how far the
 shaders and the NRO are.
 
@@ -191,18 +191,18 @@ bash tools/mac/codegen.sh                # ~15 minutes: default.xex -> app/gener
 #### 4. The DLC (optional)
 
 ```sh
-python3 tools/me1_dlc_store.py "/path/to/folder/with/DLC packages" --keep-loose
+python3 tools/me2nx_dlc_store.py "/path/to/folder/with/DLC packages" --keep-loose
 ```
 
 It unpacks both DLC packages, writes the small header file the game reads for each, and packs each one into a single file:
-**`out/dlc_sd/switch/me1-nx/me1/`**, 6 files and 500 MB. `--keep-loose` keeps the unpacked files for the next step: the DLC
+**`out/dlc_sd/switch/me2-nx/me2/`**, 6 files and 500 MB. `--keep-loose` keeps the unpacked files for the next step: the DLC
 have shaders of their own.
 
 #### 5. The game's shaders
 
 ```sh
 . tools/mac/env.sh                       # puts the toolchain's Python (with xxhash) first
-python3 tools/me1_extract_shaders.py --dlc out/dlc_sd/switch/me1-nx/me1.loose    # without the DLC: leave out --dlc ...
+python3 tools/me2nx_extract_shaders.py --dlc out/dlc_sd/switch/me2-nx/me2.loose    # without the DLC: leave out --dlc ...
 bash tools/mac/build_deko_tools.sh       # XenosRecomp, SPIRV-Cross and uam for this Mac
 bash tools/mac/build_shaders.sh          # ~1.5 hours: convert, optimise and precompile 30,000 shaders
 ```
@@ -217,17 +217,17 @@ DEV=0 bash tools/mac/build_switch.sh     # the release build (link-time optimise
 ```
 
 Each compiler job needs 1–2 GB of RAM: lower their number with `JOBS=4` on a smaller machine. The result is the folder
-**`out/sd/switch/me1-nx/`**: `me1.nro` and the shader files.
+**`out/sd/switch/me2-nx/`**: `me2.nro` and the shader files.
 
 #### 7. After the first start: the game's own shaders (once)
 
 *Mass Effect* compiles a few of its shaders itself while it runs: those of its films, its menus and its text. They cannot be
-extracted from the disc. The port saves each one it meets to `sdmc:/switch/me1-nx/shader_capture/`, and until they are in
+extracted from the disc. The port saves each one it meets to `sdmc:/switch/me2-nx/shader_capture/`, and until they are in
 the build those parts stay black or missing. So start the game once, let it run to its main menu (and a little further, if
 you like), then, with the SD card in your Mac:
 
 ```sh
-bash tools/mac/build_all.sh --captured "/Volumes/<SD>/switch/me1-nx"
+bash tools/mac/build_all.sh --captured "/Volumes/<SD>/switch/me2-nx"
 ```
 
 It adds them in minutes and builds the NRO again. Copy the result onto the card as before. If something is missing later in
@@ -239,32 +239,32 @@ The compiler makes much better code when it knows which parts of the game run mo
 Switch, and it is what keeps busy fights near 30 fps:
 
 ```sh
-PGO=generate bash tools/mac/build_switch.sh       # an NRO that records; copy out/sd/switch/me1-nx/me1.nro onto the card
+PGO=generate bash tools/mac/build_switch.sh       # an NRO that records; copy out/sd/switch/me2-nx/me2.nro onto the card
 ```
 
 Play for 15 minutes or so, fights included (this build is slow: that is expected). It writes to
-`sdmc:/switch/me1-nx/pgo/` every two minutes and when you press **HOME**; wait about 5 seconds after that before closing the
+`sdmc:/switch/me2-nx/pgo/` every two minutes and when you press **HOME**; wait about 5 seconds after that before closing the
 game. Then, with the card in your Mac:
 
 ```sh
-bash tools/mac/pgo_merge.sh "/Volumes/<SD>/switch/me1-nx/pgo"
+bash tools/mac/pgo_merge.sh "/Volumes/<SD>/switch/me2-nx/pgo"
 bash tools/mac/build_all.sh --disc "/path/to/Mass Effect.iso"   # or: PGO=use DEV=0 bash tools/mac/build_switch.sh
 ```
 
-`build_all.sh` uses the profile from then on. Copy the new `me1.nro` onto the card; the `pgo/` folder there can be deleted.
+`build_all.sh` uses the profile from then on. Copy the new `me2.nro` onto the card; the `pgo/` folder there can be deleted.
 A profile fits the code it was recorded with: after an update that translates the game anew, record it again. Do not share
 it: it is made from your game.
 
 ## Installing on the Switch
 
 ```text
-sdmc:/switch/me1-nx/
-  ├── me1.nro               ← out/sd/switch/me1-nx/ (step 6)
-  ├── deko3d_glsl.bin       ← out/sd/switch/me1-nx/ (step 6)
-  ├── deko3d_shaders.bin    ← out/sd/switch/me1-nx/ (step 6)
+sdmc:/switch/me2-nx/
+  ├── me2.nro               ← out/sd/switch/me2-nx/ (step 6)
+  ├── deko3d_glsl.bin       ← out/sd/switch/me2-nx/ (step 6)
+  ├── deko3d_shaders.bin    ← out/sd/switch/me2-nx/ (step 6)
   ├── game_root/            ← assets/game_root, WITHOUT its $SystemUpdate folder (step 2)
   ├── me1/                  ← (optional) the DLC store (step 4); saves and user data also go here
-  └── me1.toml              ← (optional) settings: the in-game options menu writes it
+  └── me2.toml              ← (optional) settings: the in-game options menu writes it
 ```
 
 With the SD card in your Mac (replace `<SD>` with its name in `/Volumes`).
@@ -273,7 +273,7 @@ With the SD card in your Mac (replace `<SD>` with its name in `/Volumes`).
 
 ```sh
 rsync -rt --modify-window=2 --exclude '._*' out/release_sd/ "/Volumes/<SD>/"
-dot_clean -m "/Volumes/<SD>/switch/me1-nx"   # removes the ._ files macOS leaves on FAT cards
+dot_clean -m "/Volumes/<SD>/switch/me2-nx"   # removes the ._ files macOS leaves on FAT cards
 ```
 
 The first copy takes a while (7 GB); after an update, the same command copies only the files that changed.
@@ -281,11 +281,11 @@ The first copy takes a while (7 GB); after an update, the same command copies on
 **If you built step by step:**
 
 ```sh
-mkdir -p "/Volumes/<SD>/switch/me1-nx/me1"
-cp -RX out/sd/switch/me1-nx/ "/Volumes/<SD>/switch/me1-nx/"
-rsync -r --exclude '$SystemUpdate' --exclude '._*' assets/game_root/ "/Volumes/<SD>/switch/me1-nx/game_root/"
-cp -RX out/dlc_sd/switch/me1-nx/me1/0000000000000000 "/Volumes/<SD>/switch/me1-nx/me1/"   # with the DLC (step 4)
-dot_clean -m "/Volumes/<SD>/switch/me1-nx"   # removes the ._ files macOS leaves on FAT cards
+mkdir -p "/Volumes/<SD>/switch/me2-nx/me2"
+cp -RX out/sd/switch/me2-nx/ "/Volumes/<SD>/switch/me2-nx/"
+rsync -r --exclude '$SystemUpdate' --exclude '._*' assets/game_root/ "/Volumes/<SD>/switch/me2-nx/game_root/"
+cp -RX out/dlc_sd/switch/me2-nx/me2/0000000000000000 "/Volumes/<SD>/switch/me2-nx/me2/"   # with the DLC (step 4)
+dot_clean -m "/Volumes/<SD>/switch/me2-nx"   # removes the ._ files macOS leaves on FAT cards
 ```
 
 `cp` and `rsync` add to folders that are already on the card; do not drag folders in Finder, whose "Replace" deletes the
@@ -293,9 +293,9 @@ folder already there (with your saves in `me1/`). The largest file is 250 MB, so
 
 ### Starting the game
 
-- **From the homebrew menu:** start `me1.nro` with **full memory**, that is through a game title (hold **R** while starting
+- **From the homebrew menu:** start `me2.nro` with **full memory**, that is through a game title (hold **R** while starting
   any game, unless your setup does this by default), not from the album. It then has three CPU cores and saves to
-  `sdmc:/switch/me1-nx/me1/`.
+  `sdmc:/switch/me2-nx/me2/`.
 - **From the HOME menu (recommended):** install the [forwarder](#the-forwarder) from the release. It gives the game the 4th
   CPU core, the [clock profile](#clock-profile), and keeps your saves in the Switch user's own save data (your SD card
   saves are copied in at its first start).
@@ -305,10 +305,10 @@ At every start a short preparation screen reads the shaders into memory. The gam
 
 ### The forwarder
 
-A forwarder is a small HOME-menu title that starts `sdmc:/switch/me1-nx/me1.nro` with full memory and all four CPU cores.
+A forwarder is a small HOME-menu title that starts `sdmc:/switch/me2-nx/me2.nro` with full memory and all four CPU cores.
 **Download** `ME1-NX-forwarder.nsp` from the [releases](../../releases) and install it with your NSP installer (it needs
-sigpatches, like any homebrew NSP). It contains no game files and works with the `me1.nro` you built, as long as that sits
-at `sdmc:/switch/me1-nx/me1.nro`.
+sigpatches, like any homebrew NSP). It contains no game files and works with the `me2.nro` you built, as long as that sits
+at `sdmc:/switch/me2-nx/me2.nro`.
 
 <details>
 <summary>Building the forwarder yourself</summary>
@@ -321,7 +321,7 @@ or commit them.
 python3 -m pip install --only-binary=:all: cryptography
 git clone https://github.com/Skywalker25/Forwarder-Mod.git forwarder/loader
 git -C forwarder/loader checkout 9853bd9
-python3 forwarder/build_forwarder.py --nro sdmc:/switch/me1-nx/me1.nro --icon forwarder/icon_me1.jpg \
+python3 forwarder/build_forwarder.py --nro sdmc:/switch/me2-nx/me2.nro --icon forwarder/icon_me1.jpg \
   --title ME1-NX --author ME1-NX --version 1.0.0 --tid 014D45314E580000 --save-mb 64 --journal-mb 32 \
   --keys /path/to/your/prod.keys --out out/forwarder --file-name ME1-NX
 ```
@@ -352,7 +352,7 @@ from the homebrew menu, the game runs under another title's ID: set the clocks i
 
 **A** and **B** are the buttons the prompts name: the Switch's **A** confirms and **B** goes back. **X** and **Y** work by
 position, so the left button is the Xbox **X** and the top one the Xbox **Y** (the prompts on screen are still Xbox letters).
-To have A and B by position too, put `input_p1_a = "B"` and `input_p1_b = "A"` in `me1.toml`.
+To have A and B by position too, put `input_p1_a = "B"` and `input_p1_b = "A"` in `me2.toml`.
 
 | Switch | Xbox 360 | | Switch | Xbox 360 |
 | :--- | :--- | --- | :--- | :--- |
@@ -363,7 +363,7 @@ To have A and B by position too, put `input_p1_a = "B"` and `input_p1_b = "A"` i
 **L + R + −** opens the port's own options at any time: shadow quality, the render resolution for handheld and TV (upscaled
 with FSR), FXAA on or off, dynamic resolution (down to 480p handheld / 540p docked when a scene is heavy), an **audio boost**
 (Medium +6 dB or High +10 dB, for the handheld's speakers; a limiter turns the loudest moments down instead of letting them
-crackle) and a frame-rate counter. **Save** writes your choices to `sdmc:/switch/me1-nx/me1.toml`.
+crackle) and a frame-rate counter. **Save** writes your choices to `sdmc:/switch/me2-nx/me2.toml`.
 
 ## FAQ
 
@@ -399,7 +399,7 @@ No. ME1-NX is the Xbox 360 program, and it needs the Xbox 360 disc. Other versio
 <summary><b>Can I continue my Xbox 360 save?</b></summary>
 
 An Xbox 360 save is an STFS package: `python3 tools/stfs_extract.py <package> <folder>` unpacks it. Saves are found in
-`sdmc:/switch/me1-nx/me1/<profile>/4D5307E8/00000001/` (the game creates that folder at its first save; with the forwarder
+`sdmc:/switch/me2-nx/me2/<profile>/4D5307E8/00000001/` (the game creates that folder at its first save; with the forwarder
 they live in the Switch user's save data). This has not been tried with a console save yet.
 </details>
 
@@ -413,14 +413,14 @@ Any Switch that runs Atmosphère should work. Docked mode renders at a higher re
 
 | Problem | What to do |
 | :--- | :--- |
-| `me1 env: missing ...` | A toolchain part is not where `tools/mac/env.sh` looks: see step 0, or set `ME1_TOOLCHAIN` / `ME1_LLVM`. |
-| C++ headers not found (`<atomic>`, `<cstddef>`) when building on the Mac | Some Command Line Tools installs have a stray `/Library/Developer/CommandLineTools/usr/include/c++/v1` holding only `__cxx_version`: remove that folder (`sudo`), or set `ME1_MACOS_SDK` to an SDK of your Command Line Tools. |
+| `me1 env: missing ...` | A toolchain part is not where `tools/mac/env.sh` looks: see step 0, or set `ME2NX_TOOLCHAIN` / `ME2NX_LLVM`. |
+| C++ headers not found (`<atomic>`, `<cstddef>`) when building on the Mac | Some Command Line Tools installs have a stray `/Library/Developer/CommandLineTools/usr/include/c++/v1` holding only `__cxx_version`: remove that folder (`sudo`), or set `ME2NX_MACOS_SDK` to an SDK of your Command Line Tools. |
 | `sdk/thirdparty incomplete` | Run `python3 tools/fetch_thirdparty.py` (step 1). |
 | The game closes at start, or says it needs more memory | Start it with full memory (through a game title or the forwarder), not from the album. |
 | Films are black but can be heard, or menus have no text | Expected at the first start: do [step 7](#7-after-the-first-start-the-games-own-shaders-once). |
-| Black or missing graphics in the game | The shader files must come from the same build as `me1.nro` (step 6 copies them together). Then step 7 again. |
-| A DLC is missing in the game | Check that `sdmc:/switch/me1-nx/me1/0000000000000000/4D5307E8/` holds both `00000002/` and `Headers/00000002/`. |
-| Anything else | Put `log_to_file = true` in `sdmc:/switch/me1-nx/me1.toml`, make it happen again, and open an issue with the newest file from `sdmc:/switch/me1-nx/logs/` and your disc's media ID. After a crash, add `logs/rex/rex_crash.log`, which is always written. |
+| Black or missing graphics in the game | The shader files must come from the same build as `me2.nro` (step 6 copies them together). Then step 7 again. |
+| A DLC is missing in the game | Check that `sdmc:/switch/me2-nx/me2/0000000000000000/4D5307E8/` holds both `00000002/` and `Headers/00000002/`. |
+| Anything else | Put `log_to_file = true` in `sdmc:/switch/me2-nx/me2.toml`, make it happen again, and open an issue with the newest file from `sdmc:/switch/me2-nx/logs/` and your disc's media ID. After a crash, add `logs/rex/rex_crash.log`, which is always written. |
 
 ## Contributing
 

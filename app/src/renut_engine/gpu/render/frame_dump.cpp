@@ -20,7 +20,7 @@
 #include "renut_engine/gpu/render/surfaces.h"
 #include "renut_engine/gpu/render/textures.h"
 
-REXCVAR_DEFINE_BOOL(me1_diag_frame_dump, false, "ME1/Diagnostics",
+REXCVAR_DEFINE_BOOL(me2nx_diag_frame_dump, false, "ME2/Diagnostics",
                     "The colour targets of the traced frames (banjo_renut_diag_resolve_trace) as files in frame_dump/ "
                     "next to the NRO. Each such frame takes some seconds")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
@@ -40,7 +40,7 @@ uint64_t g_last_generation = 0;  // the target the last draws went to
 constexpr size_t kMostImages = 48;  // ~4 MB each
 
 bool On() {
-  static const bool on = REXCVAR_GET(me1_diag_frame_dump);
+  static const bool on = REXCVAR_GET(me2nx_diag_frame_dump);
   return on && banjo::renut_gpu::ResolveTraceOn();
 }
 

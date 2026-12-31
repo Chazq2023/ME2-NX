@@ -1,4 +1,4 @@
-// app/me1_src/me1_gc_mark.h with its helper threads on a heap as large as the game's (65,000 objects): every pass must
+// app/me2nx_src/me2nx_gc_mark.h with its helper threads on a heap as large as the game's (65,000 objects): every pass must
 // leave the same memory and the same list as one thread alone. gc_threads.sh builds and runs it, with ThreadSanitizer too.
 #include <sys/mman.h>
 
@@ -9,7 +9,7 @@
 #include <random>
 #include <thread>
 
-#include "../../../app/me1_src/me1_gc_mark.h"
+#include "../../../app/me2nx_src/me2nx_gc_mark.h"
 
 namespace {
 uint8_t* base;
@@ -37,7 +37,7 @@ struct Host {
   }
 };
 
-me1::GcPass<Host> pass;
+me2nx::GcPass<Host> pass;
 std::mutex m;
 std::condition_variable cv;
 uint64_t turn = 0;
@@ -93,7 +93,7 @@ int main(int argc, char** argv) {
   for (const uint32_t o : all) W(kList + 4 * count++, r() % 50 ? o : 0);
   if (top > kHeap + kSize) return std::puts("heap"), 2;
 
-  me1::GcGlobals g;
+  me2nx::GcGlobals g;
   g.class_class = all[0], g.plain_kill = 1, g.actor_kill = 2, g.component_kill = 3, g.no_references = 4;
   g.permanent_low = all[5], g.permanent_high = all[5] + 100;
   const std::vector<uint8_t> before(base, base + top);
@@ -109,7 +109,7 @@ int main(int argc, char** argv) {
       for (int k = 1; k <= 3; ++k) helpers.emplace_back(Helper, k);
     std::memcpy(base, before.data(), before.size());
     const auto start = std::chrono::steady_clock::now();
-    const me1::GcCounts c = pass.Run(base, g, host, lost, [&] {
+    const me2nx::GcCounts c = pass.Run(base, g, host, lost, [&] {
       if (!many) return;
       { std::lock_guard lock(m); ++turn; }
       cv.notify_all();

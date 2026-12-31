@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ME1-NX: the images of me1_diag_frame_dump (frame_dump/*.raw next to the NRO) as PNGs, to look at.
+"""ME1-NX: the images of me2nx_diag_frame_dump (frame_dump/*.raw next to the NRO) as PNGs, to look at.
 
   python3 tools/frame_dump_png.py <folder with the .raw files> [--gain N]
 

@@ -64,7 +64,7 @@ REXCVAR_DEFINE_BOOL(input_switch_diagnostic_shortcuts, false, "Input",
                     "L+R+ZR opens the controller applet");
 
 // DAO-NX (2026-12-28, phase 6 diagnostics): L+R+Minus steps g_rex_diag_cycle, a counter a renderer diagnostic reads
-// (Renut's me1_diag_raster_cycle); the game does not see Minus while L and R are held.
+// (Renut's me2nx_diag_raster_cycle); the game does not see Minus while L and R are held.
 REXCVAR_DEFINE_BOOL(input_diag_triggers, false, "Input",
                     "ME1-NX: a log line each time ZL is let go: how long it was held, and what else was pressed meanwhile")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
@@ -76,7 +76,7 @@ std::atomic<uint32_t> g_rex_diag_cycle{0};
 }
 // DAO-NX (2026-12-28, gpu-fsr-shadows; the user: "when the user presses L + R + minus, can we add an overlay with the
 // options available"): L+R+Minus presses F8 instead, the key an application binds to its own menu (DAO's options
-// menu, me1_options_menu.cpp), the way L+R+Right presses F4 for the SDK's settings. Over input_diag_cycle_shortcut.
+// menu, me2nx_options_menu.cpp), the way L+R+Right presses F4 for the SDK's settings. Over input_diag_cycle_shortcut.
 REXCVAR_DEFINE_BOOL(input_app_menu_shortcut, false, "Input",
                     "L+R+Minus presses F8, the application's own menu (the game does not see that Minus)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);

@@ -42,7 +42,7 @@
 //  - with the cards on, every tiled texture they show written;
 //  - without them, every k_8 texture (the glyph cache's format), and a tiled texture once seen changing after its
 //    upload, until kWholeQuietChecks checks in a row find it unchanged (streamed textures go back to SampleHash).
-REXCVAR_DEFINE_BOOL(me1_renut_tiled_whole_hash, true, "ME1/Renderer",
+REXCVAR_DEFINE_BOOL(me2nx_renut_tiled_whole_hash, true, "ME2/Renderer",
                     "Tiled textures the CPU writes after their upload (k_8 ones, and any seen changing) are hashed "
                     "whole, so a small write between SampleHash's spans is uploaded")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
@@ -1999,8 +1999,8 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
       RefreshLinearLocked(t, fetch);
     } else {
       const uint64_t t0 = NowUs();  // me2-nx-deko (2026-10-31): the upload work, timed
-      // DAO-NX (2026-12-28): me1_renut_tiled_whole_hash (see the cvar).
-      static const bool whole_hash = REXCVAR_GET(me1_renut_tiled_whole_hash);
+      // DAO-NX (2026-12-28): me2nx_renut_tiled_whole_hash (see the cvar).
+      static const bool whole_hash = REXCVAR_GET(me2nx_renut_tiled_whole_hash);
       static const bool cards = banjo::renut_gpu::StoreCardsOn();
       constexpr uint32_t kWholeQuietChecks = 900;
       constexpr uint32_t kFormat8 = 2;  // xenos k_8

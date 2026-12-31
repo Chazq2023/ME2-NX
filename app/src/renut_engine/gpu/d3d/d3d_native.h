@@ -103,7 +103,7 @@ inline i64 TruncateToI64(double value) {
 // the private fields are SA2's, N&B's value in brackets. Those marked "+N" are
 // placed by the shift of the fields around them and not read from SA2's code:
 // only the functions sa2-nx does not hook use them (tiling, command buffers).
-// ME1-NX (2026-12-30): the values are Mass Effect's (tools/me1_d3d_map.py); d3d_native_state.cpp's own offsets are still
+// ME1-NX (2026-12-30): the values are Mass Effect's (tools/me2nx_d3d_map.py); d3d_native_state.cpp's own offsets are still
 // N&B's: nothing Mass Effect runs reads them (the state setters are the game's own code).
 namespace off {
 constexpr u32 Ring = 0x30;                 // m_pRing

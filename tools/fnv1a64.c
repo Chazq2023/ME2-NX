@@ -4,7 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-uint64_t me1_fnv1a64(uint64_t h, const unsigned char* data, size_t size) {
+uint64_t me2nx_fnv1a64(uint64_t h, const unsigned char* data, size_t size) {
   for (size_t i = 0; i < size; ++i) {
     h ^= data[i];
     h *= 0x100000001b3ull;

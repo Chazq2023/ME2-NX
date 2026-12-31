@@ -1,7 +1,7 @@
-// DAO-NX (2026-12-28, gpu-fsr-shadows): what me1_frame_diag.cpp measures, for the options menu's frame counter.
+// DAO-NX (2026-12-28, gpu-fsr-shadows): what me2nx_frame_diag.cpp measures, for the options menu's frame counter.
 #pragma once
 
-namespace me1::frames {
+namespace me2nx::frames {
 
 // The game's frames over the last half second (Swap to Swap): frames a second, their average length and the longest.
 // All 0 before the game's second frame. Any thread.
@@ -12,4 +12,4 @@ struct Summary {
 };
 Summary Latest();
 
-}  // namespace me1::frames
+}  // namespace me2nx::frames

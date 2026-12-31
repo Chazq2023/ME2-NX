@@ -4,10 +4,10 @@
 #   bash tools/mac/build_shaders.sh            (HLSL=1: also XenosRecomp's HLSL, for reading; 2 GB)
 #
 # Input (never committed, game data):
-#   out/shaders/dump/      every shader container of the game's packages (python3 tools/me1_extract_shaders.py,
+#   out/shaders/dump/      every shader container of the game's packages (python3 tools/me2nx_extract_shaders.py,
 #                          with --dlc <the unpacked DLC> theirs too): 30,830
 #   out/shaders/capture/   shaders the game makes while it runs and the packages do not have, copied from the console's
-#                          /switch/me1-nx/shader_capture/ (the renderer writes there every shader missing from its table)
+#                          /switch/me2-nx/shader_capture/ (the renderer writes there every shader missing from its table)
 # Needs: bash tools/mac/build_deko_tools.sh (XenosRecomp, SPIRV-Cross, uam), zstd on PATH; 5 GB free for the work files.
 #
 # ME1-NX (2026-12-30): Mass Effect has 30,000 shaders where Dragon Age II had 739 (Unreal Engine 3 compiles one for every
@@ -40,7 +40,7 @@ for t in "$XENOS" "$TOOLS/spirv-cross-build/spirv-cross" "$TOOLS/uam-build/uam";
   [ -x "$t" ] || { echo "missing $t: bash tools/mac/build_deko_tools.sh"; exit 1; }
 done
 command -v zstd > /dev/null || { echo "zstd missing on PATH"; exit 1; }
-[ -n "$(find "$W/dump" -name '*.bin' -print -quit 2>/dev/null)" ] || { echo "no $W/dump/*.bin: python3 tools/me1_extract_shaders.py"; exit 1; }
+[ -n "$(find "$W/dump" -name '*.bin' -print -quit 2>/dev/null)" ] || { echo "no $W/dump/*.bin: python3 tools/me2nx_extract_shaders.py"; exit 1; }
 : > "$LOG"
 step() { echo "[$(date +%H:%M:%S)] step $1 of 5: $2" | tee -a "$LOG"; }
 

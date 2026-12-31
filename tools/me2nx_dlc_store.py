@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Builds the SD card's DLC store for Mass Effect from your downloaded DLC packages.
 
-  python3 tools/me1_dlc_store.py SOURCE [--out out/dlc_sd/switch/me1-nx/me1] [--loose] [--keep-loose] [--verify]
+  python3 tools/me2nx_dlc_store.py SOURCE [--out out/dlc_sd/switch/me2-nx/me1] [--loose] [--keep-loose] [--verify]
 
 SOURCE is a folder of Xbox 360 content packages (or a disc image with a content/ folder). Mass Effect's DLC are STFS
 packages (content type 00000002, title 4D5307E8): Bring Down the Sky (PIRS) and Pinnacle Station (LIVE). Packages of
@@ -9,7 +9,7 @@ other titles or types are skipped.
 
 The console keeps them on the hard drive, where the game finds them with XamContentCreateEnumerator(type 2) and opens
 each with XamContentCreateEx. The SDK's ContentManager answers both from the user data root on the SD card
-(/switch/me1-nx/me1), so this lays them out there the same way:
+(/switch/me2-nx/me2), so this lays them out there the same way:
 
   <out>/0000000000000000/4D5307E8/00000002/<package file name>/<package file name>.nxpack + .nxidx
   <out>/0000000000000000/4D5307E8/Headers/00000002/<package file name>.header
@@ -22,7 +22,7 @@ The .header is the SDK's: XCONTENT_AGGREGATE_DATA (0x148 bytes, big-endian: devi
 package's English display name, its file name, xuid 0, the title id) followed by the licence mask (uint32, little-
 endian), which XamContentCreateEx hands back to the game: the OR of the bits of every licence the package carries.
 
-The packages hold Unreal packages with shaders of their own: with --keep-loose, tools/me1_extract_shaders.py --dlc
+The packages hold Unreal packages with shaders of their own: with --keep-loose, tools/me2nx_extract_shaders.py --dlc
 <out>.loose adds them to the shader build.
 
 Nothing here is part of the repository: the output is game data and goes to ignored folders only.
@@ -39,7 +39,7 @@ import build_dlc_packs  # noqa: E402
 import extract_iso  # noqa: E402
 import stfs_extract  # noqa: E402
 
-ME1_TITLE_ID = 0x4D5307E8
+ME2NX_TITLE_ID = 0x4D5307E8
 MARKETPLACE = 0x00000002
 HDD_DEVICE = 1
 LICENSES_AT = 0x22C   # 16 x (u64 id, u32 bits, u32 flags), big-endian
@@ -109,8 +109,8 @@ def packages_from_iso(iso, work):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('source', help='a folder of content packages, or a disc image that holds some')
-    ap.add_argument('--out', default='out/dlc_sd/switch/me1-nx/me1',
-                    help='the user data root to fill (default: out/dlc_sd/switch/me1-nx/me1, the card\'s layout)')
+    ap.add_argument('--out', default='out/dlc_sd/switch/me2-nx/me2',
+                    help='the user data root to fill (default: out/dlc_sd/switch/me2-nx/me1, the card\'s layout)')
     ap.add_argument('--loose', action='store_true', help='unpacked folders in OUT instead of asset packs')
     ap.add_argument('--keep-loose', action='store_true', help='keep <out>.loose after packing')
     ap.add_argument('--verify', action='store_true', help='reread every pack and check its data checksum')
@@ -132,7 +132,7 @@ def main():
         if p.content_type != MARKETPLACE:
             print(f'[{i}/{len(packages)}] {name}: content type {p.content_type:08X}, not DLC: skipped')
             continue
-        if p.title_id != ME1_TITLE_ID:
+        if p.title_id != ME2NX_TITLE_ID:
             print(f'[{i}/{len(packages)}] {name}: title {p.title_id:08X}, not Mass Effect: skipped')
             continue
         if len(name) > 42:

@@ -313,7 +313,7 @@ bool BuildDepthResolvePipelines(VideoState &s) {
   s.fsr_rcas_ps = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(fsr_rcas_ps), "fsr_rcas_ps");
   // DAO-NX (2026-12-28, me2_renut_ui_upscale 2): the bicubic upscale before RCAS (optional).
   s.bicubic_ps = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(bicubic_ps), "bicubic_ps");
-  // DAO-NX (2026-12-28, me1_renut_edram_depth_reload): a depth target filled from a depth resolve (optional).
+  // DAO-NX (2026-12-28, me2nx_renut_edram_depth_reload): a depth target filled from a depth resolve (optional).
   s.depth_restore_ps = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(depth_restore_ps), "depth_restore_ps");
   s.depth_resolve_ps[0] =
       CreateHostShader(s.device.get(), RENUT_HOST_SHADER(depth_resolve_ps), "depth_resolve_ps");

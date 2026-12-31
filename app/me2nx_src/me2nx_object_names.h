@@ -1,4 +1,4 @@
-// ME1-NX (2026-12-30): two of Unreal's lookups, natively (me1_native_cpu.cpp has the hooks and why): the next object of
+// ME1-NX (2026-12-30): two of Unreal's lookups, natively (me2nx_native_cpu.cpp has the hooks and why): the next object of
 // a class [sub_82210970] and a name's number [sub_82389648]. No game or SDK headers, so that the test
 // (tools/tests/native_cpu) builds them alone and compares them with the game's own PowerPC code.
 #pragma once
@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <cstring>
 
-namespace me1 {
+namespace me2nx {
 
 inline uint32_t GuestU32(const uint8_t* base, uint32_t a) {
   uint32_t v;
@@ -153,4 +153,4 @@ class NameLookup {
   std::atomic<uint64_t> by_text_[kByText] = {};
 };
 
-}  // namespace me1
+}  // namespace me2nx

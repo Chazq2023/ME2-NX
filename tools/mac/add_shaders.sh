@@ -5,8 +5,8 @@
 #   bash tools/mac/add_shaders.sh        then: bash tools/mac/build_switch.sh build
 #
 # Mass Effect compiles some of its shaders itself while it runs (Unreal's and the menus' own ones), so no package has them.
-# The renderer saves each one it does not know on the SD card in /switch/me1-nx/shader_capture/; copy those to
-# out/shaders/capture/ (and /switch/me1-nx/pipeline_list.bin to out/shaders/pipeline_lists/<any name>.bin: the pipelines
+# The renderer saves each one it does not know on the SD card in /switch/me2-nx/shader_capture/; copy those to
+# out/shaders/capture/ (and /switch/me2-nx/pipeline_list.bin to out/shaders/pipeline_lists/<any name>.bin: the pipelines
 # the run used, whose variants are made too).
 #
 # Needs a finished build_shaders.sh. Changes what that made: out/shaders/deko/, and in app/out/renut_switch_release/ the

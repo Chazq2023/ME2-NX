@@ -23,27 +23,27 @@
 //   reports, plume's occlusion pool), taken from one ring of kPoolSize; the guest query's count is the sum of its draws.
 //   GetData answers from the host results when the GPU has written them:
 //   - a reader that does not wait (wait byte 0) gets S_FALSE ("no result yet") while they are not written, as on the
-//     console, so the game keeps what it knew and asks again; after me1_occlusion_async_ms without any result for that
+//     console, so the game keeps what it knew and asks again; after me2nx_occlusion_async_ms without any result for that
 //     query it gets "visible";
 //   - a reader that waits (wait byte 1, or GetData from anywhere else) of a query from an earlier frame waits up to
-//     me1_occlusion_wait_us for the GPU; a query of the frame the game is building now cannot be on the GPU yet and is
+//     me2nx_occlusion_wait_us for the GPU; a query of the frame the game is building now cannot be on the GPU yet and is
 //     answered "visible" at once, as is everything that cannot be answered (no host draw, a broken issue).
 //   "Visible" can only cost a draw, never lose an object.
 //   DA2-NX (2026-12-29, run 2): in Dragon Age II a reader that passes wait 0 loops by itself until it has the answer, on
 //   queries of the frame being built. Those reach the GPU at the frame's end, so each held the game until
-//   me1_occlusion_async_ms was over: ~12 a frame, 10,000 reads, character creation at 1 fps. A second read of the same
+//   me2nx_occlusion_async_ms was over: ~12 a frame, 10,000 reads, character creation at 1 fps. A second read of the same
 //   issue in the same game frame is therefore answered as a waiting reader's (this frame's query: visible at once).
 //   Run 28 (2026-12-29): every reader waits (wait byte 1) and reads the previous frame's issue; 95-98 % were ready, but
-//   the late ones waited the whole me1_occlusion_wait_us each: up to 3.7 s of the game thread's time in 10 s (~14 ms a
+//   the late ones waited the whole me2nx_occlusion_wait_us each: up to 3.7 s of the game thread's time in 10 s (~14 ms a
 //   frame). Now a late read whose query the GPU last found visible is answered visible at once (Lazarus's
 //   me2_occlusion_nowait_visible: the likely answer, and visible can only cost a draw), and the waits of one game frame
-//   together stay under me1_occlusion_frame_wait_us; past it a late read is answered visible.
+//   together stay under me2nx_occlusion_frame_wait_us; past it a late read is answered visible.
 //   Run 29 (2026-12-29): that "last found visible" was only ever updated by a result ready when read, and a query the
 //   GPU had once found visible was then never waited for again, so it stayed visible: the GPU answered 3-40 of 50-106
 //   reads a frame (run 28: 139 of 146) and the culling was mostly gone. Now each query also keeps its issue before the
 //   latest (two frames back, most often written by then), and a late read first takes the GPU's answer from it: visible
 //   there = visible now, at once; hidden there = wait for the newer answer within the frame's budget, and past the
-//   budget answer hidden (me1_occlusion_stale_hidden): the GPU's answer of one frame earlier than the console's.
+//   budget answer hidden (me2nx_occlusion_stale_hidden): the GPU's answer of one frame earlier than the console's.
 //   banjo_renut_ab_target 19 (the options menu's "Culling" test): every other 4 s every query answered visible (the
 //   behaviour before), the "[renut A/B]" line compares the halves.
 #include <algorithm>
@@ -75,31 +75,31 @@
 #include "renut_engine/gpu/render/surfaces.h"
 #include "sa2_capture.h"  // g_sa2_game_frames: counted at each Swap
 
-REXCVAR_DEFINE_BOOL(me1_occlusion_queries, true, "ME1/Renderer",
+REXCVAR_DEFINE_BOOL(me2nx_occlusion_queries, true, "ME2/Renderer",
                     "Real occlusion queries for the game's occlusion culling (host queries around the query's draws); off = "
                     "every occlusion query answers visible, as before gpu-occlusion")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_INT32(me1_occlusion_wait_us, 2000, "ME1/Renderer",
+REXCVAR_DEFINE_INT32(me2nx_occlusion_wait_us, 2000, "ME2/Renderer",
                      "How long a waiting reader waits for the GPU result of an earlier frame's occlusion query before "
                      "it answers visible (us)")
     .range(0, 100000)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_INT32(me1_occlusion_frame_wait_us, 3000, "ME1/Renderer",
+REXCVAR_DEFINE_INT32(me2nx_occlusion_frame_wait_us, 3000, "ME2/Renderer",
                      "All waits for late occlusion results in one game frame together stay under this (us); past it a "
                      "late read answers visible")
     .range(0, 100000)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 // Round 30 (2026-12-29): on, objects blinked (up to 88 older "hidden" answers a frame); the user, with it off in
-// me1.toml: "That change you made stopped the blinking". Off by default since.
-REXCVAR_DEFINE_BOOL(me1_occlusion_stale_hidden, false, "ME1/Renderer",
+// me2.toml: "That change you made stopped the blinking". Off by default since.
+REXCVAR_DEFINE_BOOL(me2nx_occlusion_stale_hidden, false, "ME2/Renderer",
                     "A late read whose query the GPU found hidden one issue earlier, when the frame's waits are used "
                     "up, answers hidden (that older answer) instead of visible (objects blink: off)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_BOOL(me1_occlusion_async, true, "ME1/Renderer",
+REXCVAR_DEFINE_BOOL(me2nx_occlusion_async, true, "ME2/Renderer",
                     "A reader that does not wait gets 'no result yet' (S_FALSE) while its query's GPU result is not "
                     "written, as on the console; off: 'visible' at once")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_INT32(me1_occlusion_async_ms, 100, "ME1/Renderer",
+REXCVAR_DEFINE_INT32(me2nx_occlusion_async_ms, 100, "ME2/Renderer",
                      "After this long without a result for a query, a reader that does not wait gets 'visible' (ms)")
     .range(0, 5000)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
@@ -248,7 +248,7 @@ enum Outcome : int {
   kLateWasVisible,  // late, and the GPU last found it visible: visible at once, no wait
   kLateNoBudget,  // late, the frame's waits used up: visible at once
   kStaleHidden,   // late, the frame's waits used up (or waited out), the GPU found it hidden one issue earlier: hidden
-  kGaveUp,        // no result for me1_occlusion_async_ms: visible
+  kGaveUp,        // no result for me2nx_occlusion_async_ms: visible
   kNoDraws,       // the issue had no host draw: visible
   kUnanswerable,  // unknown query, broken issue, no pool: visible
   kAbOff,         // banjo_renut_ab_target 19's off half: visible
@@ -264,7 +264,7 @@ std::atomic<uint64_t> st_begun{0}, st_host_draws{0}, st_ready_age[4], st_late_ag
 std::atomic<uint64_t> st_frames_seen{0};
 std::atomic<uint64_t> st_earlier[3];  // a late read's issue before: 0 ready, 1 not ready, 2 none / gone
 
-// The game frame whose waits g_budget_spent_us adds up (me1_occlusion_frame_wait_us).
+// The game frame whose waits g_budget_spent_us adds up (me2nx_occlusion_frame_wait_us).
 std::atomic<uint64_t> g_budget_frame{0};
 std::atomic<int64_t> g_budget_spent_us{0};
 
@@ -273,13 +273,13 @@ thread_local int t_wait = -1;  // 1 around the GetData of the engine's waiting r
 bool Enabled() {
   int e = g_enabled.load(std::memory_order_relaxed);
   if (e < 0) {
-    e = REXCVAR_GET(me1_occlusion_queries) ? 1 : 0;
+    e = REXCVAR_GET(me2nx_occlusion_queries) ? 1 : 0;
     g_enabled.store(e, std::memory_order_relaxed);
-    REXLOG_INFO("[occlusion] real occlusion queries {} (me1_occlusion_wait_us {}, me1_occlusion_frame_wait_us {}, "
-                "me1_occlusion_stale_hidden {}, me1_occlusion_async {}, me1_occlusion_async_ms {})",
-                e ? "on" : "OFF: every query answered visible", REXCVAR_GET(me1_occlusion_wait_us),
-                REXCVAR_GET(me1_occlusion_frame_wait_us), REXCVAR_GET(me1_occlusion_stale_hidden),
-                REXCVAR_GET(me1_occlusion_async), REXCVAR_GET(me1_occlusion_async_ms));
+    REXLOG_INFO("[occlusion] real occlusion queries {} (me2nx_occlusion_wait_us {}, me2nx_occlusion_frame_wait_us {}, "
+                "me2nx_occlusion_stale_hidden {}, me2nx_occlusion_async {}, me2nx_occlusion_async_ms {})",
+                e ? "on" : "OFF: every query answered visible", REXCVAR_GET(me2nx_occlusion_wait_us),
+                REXCVAR_GET(me2nx_occlusion_frame_wait_us), REXCVAR_GET(me2nx_occlusion_stale_hidden),
+                REXCVAR_GET(me2nx_occlusion_async), REXCVAR_GET(me2nx_occlusion_async_ms));
   }
   return e != 0;
 }
@@ -395,7 +395,7 @@ struct Reply {
 Reply Answer(uint32_t query) {
   const int wait = t_wait;
   const int reader = wait < 0 ? 2 : wait;
-  if (banjo::renut_gpu::Me1OcclusionAbOff()) {
+  if (banjo::renut_gpu::Me2nxOcclusionAbOff()) {
     CountRead(reader, kAbOff);
     return {};
   }
@@ -405,10 +405,10 @@ Reply Answer(uint32_t query) {
     CountRead(reader, kUnanswerable);
     return {};
   }
-  static const int32_t wait_us = REXCVAR_GET(me1_occlusion_wait_us);
-  static const bool async = REXCVAR_GET(me1_occlusion_async);
-  static const int64_t async_us = int64_t(REXCVAR_GET(me1_occlusion_async_ms)) * 1000;
-  static const bool stale_hidden = REXCVAR_GET(me1_occlusion_stale_hidden);
+  static const int32_t wait_us = REXCVAR_GET(me2nx_occlusion_wait_us);
+  static const bool async = REXCVAR_GET(me2nx_occlusion_async);
+  static const int64_t async_us = int64_t(REXCVAR_GET(me2nx_occlusion_async_ms)) * 1000;
+  static const bool stale_hidden = REXCVAR_GET(me2nx_occlusion_stale_hidden);
   const uint64_t frame = g_sa2_game_frames.load(std::memory_order_relaxed);
   const uint64_t issued = r.frame.load(std::memory_order_relaxed);
   const uint64_t age = frame > issued ? frame - issued : 0;
@@ -416,7 +416,7 @@ Reply Answer(uint32_t query) {
   std::chrono::steady_clock::time_point start{};
   bool waiting = false;
   bool may_ask_later = wait == 0 && async;
-  int64_t budget_us = 0;  // this read's wait: me1_occlusion_wait_us or what is left of the frame's
+  int64_t budget_us = 0;  // this read's wait: me2nx_occlusion_wait_us or what is left of the frame's
   int8_t last = -1;       // the GPU's last answer for this query, refreshed before the first wait
   uint64_t samples[64];
   for (;;) {
@@ -499,8 +499,8 @@ Reply Answer(uint32_t query) {
         CountRead(reader, kLateWasVisible);
         return {};
       }
-      // The frame's waits: what is left of me1_occlusion_frame_wait_us.
-      static const int64_t frame_budget = REXCVAR_GET(me1_occlusion_frame_wait_us);
+      // The frame's waits: what is left of me2nx_occlusion_frame_wait_us.
+      static const int64_t frame_budget = REXCVAR_GET(me2nx_occlusion_frame_wait_us);
       if (g_budget_frame.load(std::memory_order_relaxed) != frame) {
         g_budget_frame.store(frame, std::memory_order_relaxed);
         g_budget_spent_us.store(0, std::memory_order_relaxed);

@@ -51,7 +51,7 @@
 #include "renut_engine/gpu/guest/command_buffers.h"
 #include "renut_engine/gpu/d3d/d3d.h"
 #include "renut_engine/gpu/d3d/d3d_native.h"
-#include "renut_engine/gpu/d3d/me1_hook_map.h"
+#include "renut_engine/gpu/d3d/me2nx_hook_map.h"
 #include "renut_engine/gpu/render/draw.h"
 #include "renut_engine/gpu/guest/guest_memory.h"
 #include "renut_engine/gpu/guest/guest_records.h"
@@ -1410,14 +1410,14 @@ void SetFence(u32 device_va) {
 // ---------------------------------------------------------------------------
 // me2-nx-deko (2026-10-25): Mass Effect 2's hooks (XDK 2.0.8955; N&B's addresses in brackets, MGR's in braces)
 // ---------------------------------------------------------------------------
-// DAO-NX (2026-12-28): Dragon Age: Origins' Direct3D (XDK 2.0.8276; tools/me1_d3d_map.py) has ME2's private layout at
+// DAO-NX (2026-12-28): Dragon Age: Origins' Direct3D (XDK 2.0.8276; tools/me2nx_d3d_map.py) has ME2's private layout at
 // every field read so far (the N&B 0x2E30-0x3387 block 8 bytes later, as in ME2: d3d.h, d3d_native.h), so the ring,
 // fence and swap hooks above run as they are, at DAO's addresses. What differs from ME2:
 //   - Creation: DAO links the full Direct3D_CreateDevice (Adapter, DeviceType, pUnused, BehaviorFlags,
 //     pPresentationParameters, ppReturnedDeviceInterface), as N&B's, and returns the device through its last argument
 //     (ME2's took the presentation parameters alone and stored the device in a global). Its title device is built by
 //     DAO's own code as ME2's was: the device block from D3D's allocator (sub_82617B58), its fields (sub_82630548), the
-//     behavior flags, then the hardware path (sub_826305B8), which is ME2's step for step. Me1CreateDevice runs that path
+//     behavior flags, then the hardware path (sub_826305B8), which is ME2's step for step. Me2nxCreateDevice runs that path
 //     without the GPU: the steps that only build device state (the PM4 snippets, the deferred-work queue and its thread,
 //     the shader GPR buffers, XenonGpu_Initialize, InitializePresentationParameters, InitializeApiState, the viewport)
 //     are DAO's code, and what touches the kernel's GPU is native (critical sections, VdGlobalDevice, the timer
@@ -1431,7 +1431,7 @@ void SetFence(u32 device_va) {
 //   - D3D's callbacks (the swap's, the tiling worker's, and the public D3DDevice_InsertCallback sub_82DA2850) all go
 //     through the ring writer sub_8262E928 (device, ring, type, callback, context) -> ring, as ME2's.
 
-// DAO2-NX (2026-12-29): Dragon Age II's Direct3D (XDK 2.0.11775; tools/me1_d3d_map.py) is DAO's with a few device fields
+// DAO2-NX (2026-12-29): Dragon Age II's Direct3D (XDK 2.0.11775; tools/me2nx_d3d_map.py) is DAO's with a few device fields
 // added, so everything above holds with DA2's addresses and offsets. What differs in the creation: the hardware path
 // (sub_826305B8) has one step more, sub_826175B0 (two blocks at +24232 / +24240 for the counter markers the flag byte
 // +10944 asks for), run here as the others; it allocates the fence words itself (ours are set first, as before); and the
@@ -1451,11 +1451,11 @@ constexpr u32 kMe2DeviceFlags3 = 10814;         // the device sets 0x08
 constexpr u32 kMe2DeviceSwapScratch = 10772;    // the swap's scratch word (the ring callback writer reads it)
 constexpr u32 kMe2DeviceDisplayLock = 16336;    // the device zeroes it
 constexpr u32 kMe2DeviceTitleMinusOne = 21320;  // the device's 41 words of -1
-constexpr u32 kMe1DeviceCreator = 10760;        // the thread that made the device; the owner word after it is 0
-constexpr u32 kMe1DeviceRingList = 13000;       // the ring's segment list; its CDevice* is at +16
-constexpr u32 kMe1GlobalQword = 0x82E72138u;    // copied to +10752
-constexpr u32 kMe1SideBufferSize = 4800, kMe1SideBufferAttributes = 0xB5800000u;
-constexpr u32 kMe1TilingReplay = 0x82238818u;   // EndTiling's ring callback: queues the replay of the tiles' packets
+constexpr u32 kMe2nxDeviceCreator = 10760;        // the thread that made the device; the owner word after it is 0
+constexpr u32 kMe2nxDeviceRingList = 13000;       // the ring's segment list; its CDevice* is at +16
+constexpr u32 kMe2nxGlobalQword = 0x82E72138u;    // copied to +10752
+constexpr u32 kMe2nxSideBufferSize = 4800, kMe2nxSideBufferAttributes = 0xB5800000u;
+constexpr u32 kMe2nxTilingReplay = 0x82238818u;   // EndTiling's ring callback: queues the replay of the tiles' packets
 
 u32 Me2GuestCall(PPCContext &ctx, uint8_t *base, void (*fn)(PPCContext &, uint8_t *), u32 r3, u32 r4 = 0) {
   ctx.r3.u64 = r3;
@@ -1471,9 +1471,9 @@ u32 Me2GuestCall(PPCContext &ctx, uint8_t *base, void (*fn)(PPCContext &, uint8_
 // The steps of the original in its order, without the GPU: no VdInitializeEngines and graphics interrupt callback, no
 // ring of its own (SetRingBufferParameters), no console configuration (+16340), no debugger counters, no first
 // KickOff, no EDRAM training.
-void Me1CreateDevice(PPCContext &ctx, uint8_t *base) {
+void Me2nxCreateDevice(PPCContext &ctx, uint8_t *base) {
   static const bool guest_code_matches = [base] {
-    for (const auto &guard : me1::kGuestCodeGuards) {
+    for (const auto &guard : me2nx::kGuestCodeGuards) {
       uint32_t hash = 2166136261u;
       for (uint32_t i = 0; i < guard.bytes; ++i)
         hash = (hash ^ base[guard.address + i]) * 16777619u;
@@ -1484,7 +1484,7 @@ void Me1CreateDevice(PPCContext &ctx, uint8_t *base) {
         return false;
       }
     }
-    RGPU_INFO("ME1 XDK 4802: all {} guest interface guards match", std::size(me1::kGuestCodeGuards));
+    RGPU_INFO("ME1 XDK 4802: all {} guest interface guards match", std::size(me2nx::kGuestCodeGuards));
     return true;
   }();
   const u32 device_va = ctx.r3.u32;
@@ -1498,7 +1498,7 @@ void Me1CreateDevice(PPCContext &ctx, uint8_t *base) {
   if (!g_ring_data)
     g_ring_data = records::AllocPhysicalBlock(kRingDataSize);
   const u32 fence_va = records::AllocPhysicalBlock(0x80 + 0x20);
-  const u32 side_buffer = Me2GuestCall(ctx, base, __imp__sub_82811660, kMe1SideBufferSize, kMe1SideBufferAttributes);
+  const u32 side_buffer = Me2GuestCall(ctx, base, __imp__sub_82811660, kMe2nxSideBufferSize, kMe2nxSideBufferAttributes);
   if (!g_ring_sink || !g_ring_data || !fence_va || !side_buffer) {
     RGPU_ERROR("Direct3D_CreateDevice: guest allocation failed");
     ctx.r3.u64 = 0;
@@ -1510,9 +1510,9 @@ void Me1CreateDevice(PPCContext &ctx, uint8_t *base) {
   native::Device d = native::DeviceAt(device_va);
   u8 *bytes = d.bytes;
   WriteU32(bytes, u32(offsetof(d3d::Device, m_ReferenceCount)), 1);
-  d.SetQ(kDeviceOffsetGlobalQword, u64(*GuestPtr<be_u64>(kMe1GlobalQword)));
-  WriteU32(bytes, kMe1DeviceCreator, GuestGetCurrentThreadId());
-  WriteU32(bytes, kMe1DeviceCreator + 4, 0);
+  d.SetQ(kDeviceOffsetGlobalQword, u64(*GuestPtr<be_u64>(kMe2nxGlobalQword)));
+  WriteU32(bytes, kMe2nxDeviceCreator, GuestGetCurrentThreadId());
+  WriteU32(bytes, kMe2nxDeviceCreator + 4, 0);
   SetFvfDeclarationAddress(device_va + d3d::kDeviceOffsetFvfDeclaration);
   WriteU32(bytes, kDeviceOffsetSideBuffer, side_buffer);
   RtlInitializeCriticalSection(device_va + kDeviceOffsetCriticalSection0);
@@ -1526,7 +1526,7 @@ void Me1CreateDevice(PPCContext &ctx, uint8_t *base) {
   WriteU32(bytes, kDeviceOffsetFenceCompletion, fence_va);
   WriteU32(bytes, kMe2DeviceSwapScratch, fence_va + 0x80);
   // SetRingBufferParameters would set it: the segment allocator sub_8222B738 finds the device through it.
-  WriteU32(bytes, kMe1DeviceRingList + 16, device_va);
+  WriteU32(bytes, kMe2nxDeviceRingList + 16, device_va);
   native::RewindRing(d);
   if (!Me2GuestCall(ctx, base, __imp__sub_82238C20, device_va) ||
       !Me2GuestCall(ctx, base, __imp__sub_82218B98, device_va)) {
@@ -1581,14 +1581,14 @@ void Me2SynchronizeToPresentationInterval_hook(u32 device_va, u32 /*immediate*/)
 u32 Me2InsertCallback_hook(u32 device_va, u32 ring, u32 type, u32 callback, u32 context) {
   // EndTiling asks the deferred-work thread to replay the tiles' packets: they are in the sink here (their draws are
   // the renderer's), and walking them would end in the GPU's ring.
-  if (callback != kMe1TilingReplay)
+  if (callback != kMe2nxTilingReplay)
     D3DDevice_InsertCallback_hook(device_va, type, callback, context);
   return ring;
 }
 
 // BOOL D3D's end of the tiled ring (CDevice*, DWORD Tiles, DWORD Flags) [sub_822389E0], called by EndTiling
 // sub_82758B88 only: chains the tiles' segments and submits them to the GPU. 0: no segment was missing.
-u32 Me1EndTiledRing_hook(u32 device_va, u32 /*tiles*/, u32 /*flags*/) {
+u32 Me2nxEndTiledRing_hook(u32 device_va, u32 /*tiles*/, u32 /*flags*/) {
   native::Device d = native::DeviceAt(device_va);
   if (!d)
     return 0;
@@ -1601,10 +1601,10 @@ u32 Me1EndTiledRing_hook(u32 device_va, u32 /*tiles*/, u32 /*flags*/) {
 
 }  // namespace
 
-// ME1-NX (2026-12-30): Mass Effect's addresses (tools/me1_d3d_map.py; DA2's in parentheses). The engine tests its
+// ME1-NX (2026-12-30): Mass Effect's addresses (tools/me2nx_d3d_map.py; DA2's in parentheses). The engine tests its
 // fences in its own code (no D3DDevice_IsFencePending): KickFence keeps the words it reads current.
 BANJO_RENUT_HOOK_RAW(sub_82234D98) {  // Direct3D_CreateDevice (82617D20)
-  Me1CreateDevice(ctx, base);
+  Me2nxCreateDevice(ctx, base);
 }
 BANJO_RENUT_HOOK(sub_8222C840, Me2InsertCallback_hook);  // the ring callback writer (8262E928)
 BANJO_RENUT_HOOK(sub_82233AD8, Me2SynchronizeToPresentationInterval_hook);  // (82629A28)
@@ -1618,4 +1618,4 @@ BANJO_RENUT_HOOK(sub_8222CAC8, D3DDevice_SetRingBufferParameters_hook);  // (826
 BANJO_RENUT_HOOK(sub_82234000, D3DDevice_Swap_hook);  // D3DDevice_Swap (82629E58)
 BANJO_RENUT_HOOK(sub_8222C768, BlockOnFence_hook);  // D3D_CDevice_BlockOnFence (8262DB70)
 BANJO_RENUT_HOOK(sub_8222FA98, CBlocker_Check_hook);  // D3D_CBlocker_Check (82617488)
-BANJO_RENUT_HOOK(sub_822389E0, Me1EndTiledRing_hook);  // DA2 does not tile
+BANJO_RENUT_HOOK(sub_822389E0, Me2nxEndTiledRing_hook);  // DA2 does not tile

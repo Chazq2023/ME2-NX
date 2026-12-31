@@ -1,7 +1,7 @@
 // Mass Effect - saves in the Switch's own save data, per user.
 //
-// From DAO-NX (Lazarus's me2_switch_save.cpp), with ME1's names (me1_* cvars, the "me1save" device) and ME1-NX's
-// forwarder title ID 014D45314E580000 ("ME1NX"). Its history as written for Mass Effect 2 follows.
+// From DAO-NX (Lazarus's me2_switch_save.cpp), with ME2-NX's names (me2nx_* cvars, the "me2save" device) and ME2-NX's
+// forwarder title ID 014D45324E580000 ("ME2NX"). Its history as written for Mass Effect 2 follows.
 //
 // 2026-11-01 (user): the saves move from the SD card (<user_data_root>/<xuid>/<title id>/00000001/...) into the save
 // data the console keeps for each user of the HOME-menu forwarder's title (tools/nx/build_me2_forwarder.sh: its NACP
@@ -9,7 +9,7 @@
 // JKSV / Checkpoint; a crash in the middle of saving leaves the previous save, because nothing reaches the console's
 // storage before a commit.
 //
-// Only when the game runs under the forwarder's title ID (me1_switch_save_title_id): from hbmenu the process has no
+// Only when the game runs under the forwarder's title ID (me2nx_switch_save_title_id): from hbmenu the process has no
 // title of its own, and under title takeover it has another game's, whose save data must not be touched; the saves
 // then stay on the SD card as before.
 //
@@ -20,9 +20,9 @@
 // file is still open for writing; it is then tried again every second for a minute, at the next write, and when the
 // game loses focus.
 //
-// First start: with me1_switch_save_copy_sd the saves already on the SD card are copied in (files that are not there
+// First start: with me2nx_switch_save_copy_sd the saves already on the SD card are copied in (files that are not there
 // yet; the SD copies stay as a backup), then a marker (.from_sd) keeps it from happening again.
-#include "me1_switch_save.h"
+#include "me2nx_switch_save.h"
 
 #include <rex/cvar.h>
 #include <rex/filesystem.h>
@@ -45,14 +45,14 @@
 #include <system_error>
 #include <vector>
 
-REXCVAR_DEFINE_BOOL(me1_switch_save, true, "ME1",
+REXCVAR_DEFINE_BOOL(me2nx_switch_save, true, "ME2",
                     "Switch: saves in the console's save data of the user picked at launch (HOME-menu forwarder only); "
                     "false = on the SD card as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_STRING(me1_switch_save_title_id, "014D45314E580000", "ME1",
+REXCVAR_DEFINE_STRING(me2nx_switch_save_title_id, "014D45324E580000", "ME2",
                       "Switch: the forwarder's title ID, owner of the save data (other titles keep the SD saves)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_BOOL(me1_switch_save_copy_sd, true, "ME1",
+REXCVAR_DEFINE_BOOL(me2nx_switch_save_copy_sd, true, "ME2",
                     "Switch: on the first start, copy the saves from the SD card into the console's save data (the SD "
                     "copies stay)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
@@ -61,14 +61,14 @@ REXCVAR_DEFINE_BOOL(me1_switch_save_copy_sd, true, "ME1",
 #include <switch.h>
 #endif
 
-namespace me1::switch_save {
+namespace me2nx::switch_save {
 
 #if REX_PLATFORM_SWITCH
 namespace {
 
-constexpr char kDevice[] = "me1save";
-constexpr char kRoot[] = "me1save:/";
-constexpr char kMarker[] = "me1save:/.from_sd";
+constexpr char kDevice[] = "me2save";
+constexpr char kRoot[] = "me2save:/";
+constexpr char kMarker[] = "me2save:/.from_sd";
 // The same sizes as the forwarder's NACP (tools/nx/build_me2_forwarder.sh), for a save data this code has to create.
 // The journal bounds what can be written between two commits.
 // ME1-NX (2026-12-30): 128 MB, DAO-NX had 64: Mass Effect's saves are Unreal packages with the whole world's state, not
@@ -218,15 +218,15 @@ bool Mount(u64 title, AccountUid uid) {
 
 // A write, read back, and commit: the save data works before the game is pointed at it.
 bool Probe() {
-  const char* path = "me1save:/.probe";
+  const char* path = "me2save:/.probe";
   bool ok = false;
   if (std::FILE* f = std::fopen(path, "wb")) {
-    ok = std::fwrite("me1", 1, 3, f) == 3;
+    ok = std::fwrite("me2", 1, 3, f) == 3;
     ok = std::fclose(f) == 0 && ok;
   }
   char back[4] = {};
   if (std::FILE* f = ok ? std::fopen(path, "rb") : nullptr) {
-    ok = std::fread(back, 1, 3, f) == 3 && std::string(back, 3) == "me1";
+    ok = std::fread(back, 1, 3, f) == 3 && std::string(back, 3) == "me2";
     std::fclose(f);
   } else {
     ok = false;
@@ -336,8 +336,8 @@ void CopyFromSd(const std::filesystem::path& sd) {
 void Setup(rex::Runtime* runtime) {
   auto* kernel = runtime ? runtime->kernel_state() : nullptr;
   auto* content = kernel ? kernel->content_manager() : nullptr;
-  if (!content || !REXCVAR_GET(me1_switch_save)) return;
-  const std::string wanted_text = Trimmed(REXCVAR_GET(me1_switch_save_title_id));
+  if (!content || !REXCVAR_GET(me2nx_switch_save)) return;
+  const std::string wanted_text = Trimmed(REXCVAR_GET(me2nx_switch_save_title_id));
   const u64 wanted = std::strtoull(wanted_text.c_str(), nullptr, 16);
   u64 program = 0;
   svcGetInfo(&program, InfoType_ProgramId, CUR_PROCESS_HANDLE, 0);
@@ -362,7 +362,7 @@ void Setup(rex::Runtime* runtime) {
     return;
   }
   std::error_code ec;
-  if (REXCVAR_GET(me1_switch_save_copy_sd) && !std::filesystem::exists(kMarker, ec))
+  if (REXCVAR_GET(me2nx_switch_save_copy_sd) && !std::filesystem::exists(kMarker, ec))
     CopyFromSd(content->root_path());
   {
     std::lock_guard<std::mutex> lock(g_mutex);
@@ -395,4 +395,4 @@ void Shutdown() {}
 
 #endif
 
-}  // namespace me1::switch_save
+}  // namespace me2nx::switch_save

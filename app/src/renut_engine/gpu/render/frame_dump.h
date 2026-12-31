@@ -2,7 +2,7 @@
  * @file    gpu/render/frame_dump.h
  *
  * ME1-NX (2026-12-30, run 3: a smearing title screen). A diagnostic: the colour targets of a traced frame
- * (banjo_renut_diag_resolve_trace) as files next to the NRO (me1_diag_frame_dump), one at every resolve and every change
+ * (banjo_renut_diag_resolve_trace) as files next to the NRO (me2nx_diag_frame_dump), one at every resolve and every change
  * of targets, named by the numbers the "[trace] image" lines of the log give. tools/frame_dump_png.py makes PNGs of them.
  */
 #pragma once

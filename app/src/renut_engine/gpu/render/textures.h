@@ -97,7 +97,7 @@ struct HostTexture {
   bool uploaded = false;
   uint64_t content_hash = 0;
   uint64_t checked_frame = 0;
-  // DAO-NX (2026-12-28, me1_renut_tiled_whole_hash): a tiled texture seen changing after its upload is hashed whole at
+  // DAO-NX (2026-12-28, me2nx_renut_tiled_whole_hash): a tiled texture seen changing after its upload is hashed whole at
   // each check until whole_quiet checks in a row find it unchanged (textures.cpp).
   bool whole_checks = false;
   uint32_t whole_quiet = 0;
@@ -290,7 +290,7 @@ HostTexture *GetResolveTextureLocked(u32 texture_va, plume::RenderFormat format,
 // words (kDepthResolveWordsFormat), which a texture of a 32-bit 8_8_8_8
 // format over the same memory is given (N&B's depth of field reads the depth
 // through such a header). Bumps 'resolves'.
-// DAO-NX (2026-12-28, me1_renut_edram_depth_reload): the depth resolve destination whose words a texture described by
+// DAO-NX (2026-12-28, me2nx_renut_edram_depth_reload): the depth resolve destination whose words a texture described by
 // 'fetch' reads (an 8_8_8_8 texture of its size over its memory), or null.
 HostTexture *DepthWordsSourceLocked(const TextureFetch &fetch);
 HostTexture *GetDepthResolveTextureLocked(u32 texture_va, RenderScale scale,

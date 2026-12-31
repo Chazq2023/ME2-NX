@@ -8,7 +8,7 @@
 // SA2 declares this in its game-specific native module, which DAO does not link.
 // The shared renderer reads it by name; without registration --sa2_cpu_verify
 // was ignored and only its first-4096-use checks ran.
-REXCVAR_DEFINE_BOOL(sa2_cpu_verify, false, "ME1",
+REXCVAR_DEFINE_BOOL(sa2_cpu_verify, false, "ME2",
                     "Check every renderer fast path against its original implementation (diagnostic)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
@@ -26,7 +26,7 @@ void Report() {}
 
 // me2_hooks.cpp's cvar, read once by Renut's frame pacing (sa2_renut_pacing.cpp): off, the game's presentation interval
 // caps its frame rate, as on the console.
-REXCVAR_DEFINE_BOOL(me2_unlock_framerate, false, "ME1",
+REXCVAR_DEFINE_BOOL(me2_unlock_framerate, false, "ME2",
                     "Remove the guest presentation-interval frame cap; display VSync remains controlled by "
                     "renut_vsync. Read at startup")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);

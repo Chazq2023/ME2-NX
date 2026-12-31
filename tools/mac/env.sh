@@ -1,4 +1,4 @@
-# DAO2-NX: the macOS (Intel) host toolchain. Source it: `. tools/mac/env.sh`
+# ME2-NX: the macOS (Intel) host toolchain. Source it: `. tools/mac/env.sh`
 #
 # Why these choices:
 #  - cmake and ninja come from Python wheels: Homebrew has no Intel bottles on this macOS ("Tier 3").
@@ -8,25 +8,25 @@
 #    on this machine, even for a one-line hello world, both statically and as a dylib.
 
 #
-# The toolchain folder (README, "Building"): ME1_TOOLCHAIN, by default a folder called toolchain next to the repository
-# (<parent>/DAO2-NX and <parent>/toolchain), holding venv/ (cmake, ninja, xxhash) and LLVM-19.1.7-macOS-X64/.
-# The macOS SDK: ME1_MACOS_SDK, by default 15.2 when the Command Line Tools have it (the tested one), else the
+# The toolchain folder (README, "Building"): ME2NX_TOOLCHAIN, by default a folder called toolchain next to the repository
+# (<parent>/ME2-NX and <parent>/toolchain), holding venv/ (cmake, ninja, xxhash) and LLVM-19.1.7-macOS-X64/.
+# The macOS SDK: ME2NX_MACOS_SDK, by default 15.2 when the Command Line Tools have it (the tested one), else the
 # current one (xcrun --show-sdk-path).
-_me1_root=$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")/../.." && pwd)
-ME1_TOOLCHAIN=${ME1_TOOLCHAIN:-$(cd "$_me1_root/.." && pwd)/toolchain}
-export ME1_LLVM=${ME1_LLVM:-$ME1_TOOLCHAIN/LLVM-19.1.7-macOS-X64}
-if [ -z "${ME1_MACOS_SDK:-}" ]; then
+_me2nx_root=$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")/../.." && pwd)
+ME2NX_TOOLCHAIN=${ME2NX_TOOLCHAIN:-$(cd "$_me2nx_root/.." && pwd)/toolchain}
+export ME2NX_LLVM=${ME2NX_LLVM:-$ME2NX_TOOLCHAIN/LLVM-19.1.7-macOS-X64}
+if [ -z "${ME2NX_MACOS_SDK:-}" ]; then
   if [ -d /Library/Developer/CommandLineTools/SDKs/MacOSX15.2.sdk ]; then
-    ME1_MACOS_SDK=/Library/Developer/CommandLineTools/SDKs/MacOSX15.2.sdk
+    ME2NX_MACOS_SDK=/Library/Developer/CommandLineTools/SDKs/MacOSX15.2.sdk
   else
-    ME1_MACOS_SDK=$(xcrun --show-sdk-path 2>/dev/null || true)
+    ME2NX_MACOS_SDK=$(xcrun --show-sdk-path 2>/dev/null || true)
   fi
 fi
-export ME1_MACOS_SDK
-unset _me1_root
-export PATH="$ME1_TOOLCHAIN/venv/bin:$PATH"
+export ME2NX_MACOS_SDK
+unset _me2nx_root
+export PATH="$ME2NX_TOOLCHAIN/venv/bin:$PATH"
 export DEVKITPRO=${DEVKITPRO:-/opt/devkitpro}
 
-for tool in "$ME1_LLVM/bin/clang++" "$ME1_TOOLCHAIN/venv/bin/cmake" "$ME1_TOOLCHAIN/venv/bin/ninja"; do
-  [ -x "$tool" ] || echo "me1 env: missing $tool (README, \"Building\", step 0)" >&2
+for tool in "$ME2NX_LLVM/bin/clang++" "$ME2NX_TOOLCHAIN/venv/bin/cmake" "$ME2NX_TOOLCHAIN/venv/bin/ninja"; do
+  [ -x "$tool" ] || echo "me2nx env: missing $tool (README, \"Building\", step 0)" >&2
 done

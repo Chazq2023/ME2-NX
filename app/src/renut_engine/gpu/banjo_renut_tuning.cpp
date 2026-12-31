@@ -504,7 +504,7 @@ REXCVAR_DEFINE_BOOL(banjo_renut_diag_resolve_trace, false, "Banjo/Diagnostics",
 REXCVAR_DEFINE_INT32(banjo_renut_diag_resolve_trace_s, 30, "Banjo/Diagnostics",
                      "banjo_renut_diag_resolve_trace: seconds between two traced frames");
 // ME1-NX (2026-12-30, run 3): Mass Effect's scene is drawn in tiles, its films and menus without a scene are not.
-REXCVAR_DEFINE_STRING(me1_diag_trace_scene_frames, "", "ME1/Diagnostics",
+REXCVAR_DEFINE_STRING(me2nx_diag_trace_scene_frames, "", "ME2/Diagnostics",
                       "banjo_renut_diag_resolve_trace: the frames to trace, by their number among the frames that draw "
                       "a tiled scene (comma separated, rising), instead of one every so many seconds")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
@@ -1369,7 +1369,7 @@ std::chrono::steady_clock::time_point g_trace_last{};
 std::atomic<bool> g_trace_scene_seen{false};
 void NoteTiledScene() { g_trace_scene_seen.store(true, std::memory_order_relaxed); }
 
-// me1_diag_trace_scene_frames: whether the frame that starts now is one of them (the scene frames are taken to follow each
+// me2nx_diag_trace_scene_frames: whether the frame that starts now is one of them (the scene frames are taken to follow each
 // other: the frame after scene frame N is counted as N + 1).
 static bool TraceSceneFrame(const std::string &list) {
   static const std::vector<uint32_t> frames = [&] {
@@ -1393,7 +1393,7 @@ void ResolveTraceFrameStart() {
     g_trace_frame.store(false, std::memory_order_relaxed);
     return;
   }
-  static const std::string scene_frames = REXCVAR_GET(me1_diag_trace_scene_frames);
+  static const std::string scene_frames = REXCVAR_GET(me2nx_diag_trace_scene_frames);
   if (!scene_frames.empty()) {
     if (g_trace_frame.load(std::memory_order_relaxed))
       REXLOG_INFO("[trace] frame end");

@@ -2,7 +2,7 @@
 // description (the Linux kernel's Documentation/staging/lzo.rst). Every read and write is bounds-checked: a damaged block
 // gives an error, never a write outside the output.
 //
-//   int me1_lzo1x_decode(const uint8_t *in, size_t in_size, uint8_t *out, size_t out_size)
+//   int me2nx_lzo1x_decode(const uint8_t *in, size_t in_size, uint8_t *out, size_t out_size)
 //     -> bytes written, or -1 (input ran out), -2 (output would overflow), -3 (match before the start), -4 (bad code)
 #include <stddef.h>
 #include <stdint.h>
@@ -10,7 +10,7 @@
 #define NEED_IN(n) do { if ((size_t)(end - p) < (size_t)(n)) return -1; } while (0)
 #define NEED_OUT(n) do { if (out_size - o < (size_t)(n)) return -2; } while (0)
 
-int me1_lzo1x_decode(const uint8_t *p, size_t in_size, uint8_t *out, size_t out_size) {
+int me2nx_lzo1x_decode(const uint8_t *p, size_t in_size, uint8_t *out, size_t out_size) {
   const uint8_t *const end = p + in_size;
   size_t o = 0, length, distance, literals;
   unsigned state = 0;  // literals the last instruction copied: 0-3, or 4 for "four or more"

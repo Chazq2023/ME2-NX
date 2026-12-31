@@ -43,7 +43,7 @@ def _decoder():
             made = f'{lib}.{os.getpid()}'
             subprocess.run([cc, '-O2', '-shared', '-fPIC', '-o', made, source], check=True)
             os.replace(made, lib)
-        _lzo = ctypes.CDLL(lib).me1_lzo1x_decode
+        _lzo = ctypes.CDLL(lib).me2nx_lzo1x_decode
         _lzo.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t]
         _lzo.restype = ctypes.c_int
     return _lzo

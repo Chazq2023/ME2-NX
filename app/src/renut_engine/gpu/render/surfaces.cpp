@@ -107,8 +107,8 @@ REXCVAR_DEFINE_BOOL(me2_renut_ui_starter_check, true, "ME2/Renderer",
 // dropped as a starter every time the game opened a menu or saved: after the final pass DAO draws the finished image
 // into its own small targets (the menu's blurred backdrop at 640x360, the save's 436x256 thumbnail). Each drop left the
 // HUD at the scene's resolution for 60, 120, 240... frames. Starters in this list are never dropped.
-REXCVAR_DECLARE(int32_t, me1_renut_shadow_quality);  // graphics_options.cpp
-REXCVAR_DEFINE_STRING(me1_renut_ui_sticky_starters, "", "ME1/Renderer",
+REXCVAR_DECLARE(int32_t, me2nx_renut_shadow_quality);  // graphics_options.cpp
+REXCVAR_DEFINE_STRING(me2nx_renut_ui_sticky_starters, "", "ME2/Renderer",
                       "Pixel shaders (hex hashes, comma-separated) that stay final-pass starters once learned, even "
                       "when the game draws into other targets after its final pass (menus, save thumbnails)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
@@ -213,10 +213,10 @@ std::vector<uint64_t> ParseShaderHashes(const std::string &list, const char *cva
   return out;
 }
 
-// me1_renut_ui_sticky_starters.
+// me2nx_renut_ui_sticky_starters.
 bool StickyUiStarter(uint64_t ps_hash) {
   static const std::vector<uint64_t> hashes =
-      ParseShaderHashes(REXCVAR_GET(me1_renut_ui_sticky_starters), "me1_renut_ui_sticky_starters");
+      ParseShaderHashes(REXCVAR_GET(me2nx_renut_ui_sticky_starters), "me2nx_renut_ui_sticky_starters");
   return ps_hash && std::find(hashes.begin(), hashes.end(), ps_hash) != hashes.end();
 }
 
@@ -226,7 +226,7 @@ void DropUiStarter(uint64_t bad, uint64_t bad_ps, u32 run_va, u32 target_va, u32
     static uint32_t logged = 0;
     if (logged++ < 16)
       RGPU_INFO("[me2-ui] pixel shader {:016X} (into {:08X}): its final pass went on to {:08X} ({}x{}), kept as a "
-                "starter (me1_renut_ui_sticky_starters)", bad_ps, run_va, target_va, width, height);
+                "starter (me2nx_renut_ui_sticky_starters)", bad_ps, run_va, target_va, width, height);
     return;
   }
   for (uint64_t &starter : g_ui_starters)
@@ -506,12 +506,12 @@ RenderScale ResolutionScale() {
 }
 
 void LatchResolutionScaleLocked() {
-  // DAO-NX (2026-12-28, me1_renut_shadow_quality): a target's scale changed: every surface looks its scale up again
+  // DAO-NX (2026-12-28, me2nx_renut_shadow_quality): a target's scale changed: every surface looks its scale up again
   // (another scale is another target, TargetKey; the resolves from it rebuild their destinations, ResolveTarget).
   if (LatchGraphicsOptionsLocked()) {
     ++g_surface_epoch;
-    RGPU_INFO("[me1] shadow quality now {} (me1_renut_shadow_quality)",
-              REXCVAR_GET(me1_renut_shadow_quality) == 1 ? "low" : "normal");
+    RGPU_INFO("[me2nx] shadow quality now {} (me2nx_renut_shadow_quality)",
+              REXCVAR_GET(me2nx_renut_shadow_quality) == 1 ? "low" : "normal");
   }
   const std::string resolution = REXCVAR_GET(renut_resolution);
   // Codes of RenderScale.
@@ -525,9 +525,9 @@ void LatchResolutionScaleLocked() {
   static const bool follow_mode = REXCVAR_GET(sa2_renut_dock_resolution);
   const bool docked = follow_mode && sa2::render::Docked();
   if (follow_mode) {
-    // DAO-NX (2026-12-29): dynamic resolution (me1_dynamic_resolution, the options menu) moves it between the menu's
+    // DAO-NX (2026-12-29): dynamic resolution (me2nx_dynamic_resolution, the options menu) moves it between the menu's
     // height and the mode's floor.
-    const int32_t height = banjo::renut_gpu::Me1DynamicHeight(docked, sa2::render::RenderHeightOf(docked));
+    const int32_t height = banjo::renut_gpu::Me2nxDynamicHeight(docked, sa2::render::RenderHeightOf(docked));
     RenderScale mode;
     // The render resolutions only (codes 0-4 and 6: 720p, 480p, 1080p, 1440p, 2160p, 360p; me2-nx-deko 2026-11-02:
     // on deko3d code 4 is 540p instead of 2160p, render_scale.h).

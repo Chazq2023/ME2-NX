@@ -2,7 +2,7 @@
 # ME1-NX: everything from your own game files to a folder you copy onto the SD card, in one command (macOS).
 #
 #   bash tools/mac/build_all.sh --disc "Mass Effect.iso" [--dlc dlc]
-#   bash tools/mac/build_all.sh --captured "/Volumes/<SD>/switch/me1-nx"     once, after the first start on the Switch
+#   bash tools/mac/build_all.sh --captured "/Volumes/<SD>/switch/me2-nx"     once, after the first start on the Switch
 #
 #   --disc PATH   your Xbox 360 disc image (.iso) of Mass Effect (media ID 38575660); there is no title update to add
 #   --dlc PATH    optional: the folder of your downloaded DLC packages
@@ -17,8 +17,8 @@
 # skipped, so the script can be run again after an interruption or a `git pull`: the NRO is always brought up to date
 # (only what changed is compiled again). The first run takes a few hours: Mass Effect has 30,000 shaders.
 #
-# Output: out/release_sd/, the layout of the SD card's root (switch/me1-nx/: me1.nro, the shader files, game_root/
-# and, with --dlc, me1/ with the DLC). On APFS its files are clones of the build's: no extra space.
+# Output: out/release_sd/, the layout of the SD card's root (switch/me2-nx/: me2.nro, the shader files, game_root/
+# and, with --dlc, me2/ with the DLC). On APFS its files are clones of the build's: no extra space.
 # Nothing in it may be shared: it is made from your game.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -54,7 +54,7 @@ die() { echo; echo "STOPPED: $*"; exit 1; }
 step "0/9 checking the toolchain and your files"
 . tools/mac/env.sh
 missing=""
-[ -x "$ME1_LLVM/bin/clang++" ] || missing="$missing LLVM-19.1.7 ($ME1_LLVM)"
+[ -x "$ME2NX_LLVM/bin/clang++" ] || missing="$missing LLVM-19.1.7 ($ME2NX_LLVM)"
 command -v cmake > /dev/null || missing="$missing cmake"
 command -v ninja > /dev/null || missing="$missing ninja"
 python3 -c 'import xxhash' 2> /dev/null || missing="$missing xxhash(python)"
@@ -62,7 +62,7 @@ command -v zstd > /dev/null || missing="$missing zstd"
 command -v git > /dev/null || missing="$missing git"
 [ -x "$DEVKITPRO/devkitA64/bin/aarch64-none-elf-gcc" ] || missing="$missing devkitPro($DEVKITPRO)"
 [ -z "$missing" ] || die "missing:$missing. See the README, \"Building\", step 0."
-echo "   toolchain: OK ($ME1_TOOLCHAIN)"
+echo "   toolchain: OK ($ME2NX_TOOLCHAIN)"
 
 have_game() { [ -f assets/game_root/Layer0/MEInit/Engine.xxx ] && [ -f assets/game_root/default.xex ]; }
 if ! have_game; then
@@ -122,18 +122,18 @@ else run "codegen (log: out/codegen.log, out/post_codegen.log)" bash tools/mac/c
 # --- 5. DLC ----------------------------------------------------------------------------------------------------------
 step "5/9 the DLC"
 if [ -z "$DLC" ]; then
-  if [ -d out/dlc_sd/switch/me1-nx/me1/0000000000000000 ]; then skip "out/dlc_sd (from an earlier run)"
+  if [ -d out/dlc_sd/switch/me2-nx/me2/0000000000000000 ]; then skip "out/dlc_sd (from an earlier run)"
   else echo "   skipped (no --dlc)"; fi
 else
-  run "preparing the DLC packages (log: out/dlc_store.log)" sh -c 'python3 -u tools/me1_dlc_store.py "$1" --keep-loose > out/dlc_store.log 2>&1 || { tail -20 out/dlc_store.log; exit 1; }; tail -1 out/dlc_store.log' _ "$DLC"
+  run "preparing the DLC packages (log: out/dlc_store.log)" sh -c 'python3 -u tools/me2nx_dlc_store.py "$1" --keep-loose > out/dlc_store.log 2>&1 || { tail -20 out/dlc_store.log; exit 1; }; tail -1 out/dlc_store.log' _ "$DLC"
 fi
 
 # --- 6. Shaders ----------------------------------------------------------------------------------------------------
 step "6/9 the game's shaders (hours the first time: 30,000)"
-DLC_LOOSE=out/dlc_sd/switch/me1-nx/me1.loose
+DLC_LOOSE=out/dlc_sd/switch/me2-nx/me2.loose
 dlc_args=(); if [ -d "$DLC_LOOSE" ]; then dlc_args=(--dlc "$DLC_LOOSE"); fi
 if [ -f out/shaders/dump/index.tsv ] && [ "$FRESH" = 0 ] && [ -z "$DLC" ]; then skip "out/shaders/dump"
-else run "extracting the shaders from the game's packages" python3 tools/me1_extract_shaders.py ${dlc_args[@]+"${dlc_args[@]}"}; fi
+else run "extracting the shaders from the game's packages" python3 tools/me2nx_extract_shaders.py ${dlc_args[@]+"${dlc_args[@]}"}; fi
 if [ -x out/deko3d_tools/uam-build/uam ] && [ -x out/deko3d_tools/xenos-build/XenosRecomp/XenosRecomp ] &&
    [ -x out/deko3d_tools/spirv-cross-build/spirv-cross ] && [ "$FRESH" = 0 ]; then
   skip "shader tools"
@@ -155,30 +155,30 @@ step "7/9 the NRO (first time 20-30 min, then less)"
 # A profile recorded on the console (README, step 8) is used when there is one: a third less work for the game's thread.
 PGO_ARG=""; if ls out/pgo/profile/*.gcda > /dev/null 2>&1; then PGO_ARG=use; echo "   with the profile in out/pgo/profile"; fi
 run "DEV=0 build_switch.sh (log: out/nx-build.log)" env DEV=0 PGO="$PGO_ARG" JOBS="$JOBS_ARG" bash tools/mac/build_switch.sh
-[ "$DRY" = 1 ] || [ -f out/sd/switch/me1-nx/me1.nro ] || die "no out/sd/switch/me1-nx/me1.nro after the build"
+[ "$DRY" = 1 ] || [ -f out/sd/switch/me2-nx/me2.nro ] || die "no out/sd/switch/me2-nx/me2.nro after the build"
 
 # --- 8. The SD card folder -----------------------------------------------------------------------------------------
 step "8/9 out/release_sd (the SD card's layout)"
-SD=out/release_sd/switch/me1-nx
+SD=out/release_sd/switch/me2-nx
 # clone <from> <to>: an APFS clone (no extra space), else a plain copy. -p keeps the files' times, so that
 # `rsync -t` skips what is already on the card.
 clone() {
   cp -cpR "$1" "$2" 2> /dev/null || cp -pR "$1" "$2"
 }
 if [ "$DRY" = 1 ]; then
-  echo "   would assemble $SD: me1.nro, deko3d_glsl.bin, deko3d_shaders.bin, game_root/, me1/ (DLC)"
+  echo "   would assemble $SD: me2.nro, deko3d_glsl.bin, deko3d_shaders.bin, game_root/, me2/ (DLC)"
 else
   rm -rf out/release_sd
   mkdir -p "$SD"
-  for f in me1.nro deko3d_glsl.bin deko3d_shaders.bin; do
-    [ -f "out/sd/switch/me1-nx/$f" ] || die "out/sd/switch/me1-nx/$f is missing"
-    clone "out/sd/switch/me1-nx/$f" "$SD/$f"
+  for f in me2.nro deko3d_glsl.bin deko3d_shaders.bin; do
+    [ -f "out/sd/switch/me2-nx/$f" ] || die "out/sd/switch/me2-nx/$f is missing"
+    clone "out/sd/switch/me2-nx/$f" "$SD/$f"
   done
   clone assets/game_root "$SD/game_root"
   rm -rf "$SD/game_root/\$SystemUpdate"
-  if [ -d out/dlc_sd/switch/me1-nx/me1/0000000000000000 ]; then
-    mkdir -p "$SD/me1"
-    clone out/dlc_sd/switch/me1-nx/me1/0000000000000000 "$SD/me1/0000000000000000"
+  if [ -d out/dlc_sd/switch/me2-nx/me2/0000000000000000 ]; then
+    mkdir -p "$SD/me2"
+    clone out/dlc_sd/switch/me2-nx/me2/0000000000000000 "$SD/me2/0000000000000000"
   fi
   echo "   $(du -sh out/release_sd | cut -f1) in $SD"
 fi
@@ -189,7 +189,7 @@ cat <<EOF
    Copy it onto the SD card (replace <SD> with the card's name in /Volumes), adding to what is already there:
 
      rsync -rt --modify-window=2 --exclude '._*' out/release_sd/ "/Volumes/<SD>/"
-     dot_clean -m "/Volumes/<SD>/switch/me1-nx"
+     dot_clean -m "/Volumes/<SD>/switch/me2-nx"
 
    Then: the forwarder and the clock profile from the release (README, "Installing on the Switch").
    Never share these files: they are made from your game.

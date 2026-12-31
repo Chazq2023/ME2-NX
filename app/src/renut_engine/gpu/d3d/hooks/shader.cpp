@@ -190,7 +190,7 @@ const VertexDeclarationRecord *FindFvfDeclarationLocked(const u8 *device_state) 
   made.record->elements.assign(elements, elements + count);
   BuildDeclarationLayout(*made.record);
   const auto *fvf = reinterpret_cast<const be_u32 *>(device_state + d3d::kDeviceOffsetFvf);
-  RGPU_INFO("[me1-fvf] vertex format {:08X}: {} elements, used mask {:X}", u32(*fvf), count,
+  RGPU_INFO("[me2nx-fvf] vertex format {:08X}: {} elements, used mask {:X}", u32(*fvf), count,
             made.record->layout.used_mask);
   g_fvf_declarations.push_back(std::move(made));
   return g_fvf_declarations.back().record.get();
@@ -533,7 +533,7 @@ void RegisterGuestDeclaration(u32 declaration_va, const GuestVertexElement *elem
 
 }  // namespace
 
-// ME1-NX (2026-12-30): Mass Effect's (XDK 2.0.4802) at its own addresses (tools/me1_d3d_map.py; DA2's in parentheses),
+// ME1-NX (2026-12-30): Mass Effect's (XDK 2.0.4802) at its own addresses (tools/me2nx_d3d_map.py; DA2's in parentheses),
 // the same object layout: the vertex shader's container at +872 and its physical part at +32, the pixel shader's at +40
 // and +24. The shader flush sub_8222F1C8 reads the declaration (+11540) and the strides from the device at every draw, as
 // DrawStateLocked does; with no declaration set it takes the shader's fetches as D3DVertexShader_Bind left them (below).
@@ -590,7 +590,7 @@ BANJO_RENUT_HOOK_RAW(sub_8222F850) {
     static uint32_t bound = 0, failed = 0;
     if (!shader || !declaration) {
       if (failed++ < 8)
-        RGPU_WARN("[me1-bind] vertex shader {:08X} bound to declaration {:08X}: the {} is not known", shader_va,
+        RGPU_WARN("[me2nx-bind] vertex shader {:08X} bound to declaration {:08X}: the {} is not known", shader_va,
                   declaration_va, shader ? "declaration" : "shader");
       return;
     }
@@ -603,7 +603,7 @@ BANJO_RENUT_HOOK_RAW(sub_8222F850) {
         shader->bound_strides[stream] = strides[stream];
     }
     if (++bound <= 4 || bound % 500 == 0)
-      RGPU_INFO("[me1-bind] {} vertex shaders bound (last {:016X}: {} elements, strides {} {} {})", bound, shader->hash,
+      RGPU_INFO("[me2nx-bind] {} vertex shaders bound (last {:016X}: {} elements, strides {} {} {})", bound, shader->hash,
                 declaration->elements.size(), shader->bound_strides[0], shader->bound_strides[1],
                 shader->bound_strides[2]);
   });

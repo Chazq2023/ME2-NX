@@ -4,12 +4,12 @@
 // stutters of play in the game's own thread, in a few loops. It has ~18 ms of work in a frame of 33, so ~12 ms more fit.
 //
 // - sub_82302CF0, Unreal's garbage collection, every 30 s (TimeBetweenPurgingPendingKillObjects) and whenever the game
-//   asks for one, which it does in a fight: 55 to 60 ms. me1_gc_mark.h: on several cores. (Run 12 had only prefetches
+//   asks for one, which it does in a fight: 55 to 60 ms. me2nx_gc_mark.h: on several cores. (Run 12 had only prefetches
 //   and still one core: a quarter faster, not enough.)
 // - sub_82B5FE38, ~80 ms for each HUD or menu movie opened for the first time: Scaleform's search for a glyph's place in
-//   a font texture. me1_rect_packer.h. (Run 12: 13 to 17 ms.)
-// - sub_82210970, 30 ms: the next object of a class among all 64,000, when a script asks. me1_object_names.h.
-// - sub_82389648, 27 ms in one frame of a dialogue: the number of a name. me1_object_names.h.
+//   a font texture. me2nx_rect_packer.h. (Run 12: 13 to 17 ms.)
+// - sub_82210970, 30 ms: the next object of a class among all 64,000, when a script asks. me2nx_object_names.h.
+// - sub_82389648, 27 ms in one frame of a dialogue: the number of a name. me2nx_object_names.h.
 //
 // And what every thread does all the time: sub_82AC4AF0, sub_82AC5400 and sub_82AC4A50 are the game's memcpy, memmove and
 // memset. The profile of run 16 has the first as the most executed function of the game (8.5 % of all that was counted),
@@ -33,10 +33,10 @@
 #include <rex/platform.h>
 #include <rex/ppc.h>
 
-#include "me1_gc_mark.h"
-#include "me1_object_names.h"
-#include "me1_rect_packer.h"
-#include "me1_tick.h"
+#include "me2nx_gc_mark.h"
+#include "me2nx_object_names.h"
+#include "me2nx_rect_packer.h"
+#include "me2nx_tick.h"
 #include "renut_engine/gpu/banjo_renut_tuning.h"  // StartLongLivedThread
 
 #if REX_PLATFORM_SWITCH
@@ -44,17 +44,17 @@
 extern "C" void RexSwitchPerfNameThisThread(const char* name);
 #endif
 
-REXCVAR_DEFINE_BOOL(me1_native_gc, true, "ME1/CPU",
+REXCVAR_DEFINE_BOOL(me2nx_native_gc, true, "ME2/CPU",
                     "The game's garbage collection natively and on several cores; off = the game's own code")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_INT32(me1_native_gc_helpers, 3, "ME1/CPU",
+REXCVAR_DEFINE_INT32(me2nx_native_gc_helpers, 3, "ME2/CPU",
                      "Threads that help the game's own with a garbage collection, one a core from core 1 on (0 to 3)")
     .range(0, 3)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_BOOL(me1_native_glyph_packer, true, "ME1/CPU",
+REXCVAR_DEFINE_BOOL(me2nx_native_glyph_packer, true, "ME2/CPU",
                     "The search for a glyph's place in a font texture natively; off = the game's own code")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_BOOL(me1_native_lookups, true, "ME1/CPU",
+REXCVAR_DEFINE_BOOL(me2nx_native_lookups, true, "ME2/CPU",
                     "The game's searches for objects of a class and for names natively; off = the game's own code")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
@@ -136,7 +136,7 @@ class Targets {
 
 // The game opens movies on its game thread; should another thread ever do it at the same time, it gets the game's code.
 std::atomic_flag g_packing = ATOMIC_FLAG_INIT;
-me1::Packer g_packer;
+me2nx::Packer g_packer;
 std::atomic<uint32_t> g_pack_searches{0}, g_pack_placed{0};
 
 struct PackHost {
@@ -153,7 +153,7 @@ struct PackHost {
 // bool PlaceRect(packer, int* x, int* y, int width, int height) [sub_82B5FE38]. +0 of the packer: the texture's
 // description (virtuals +20 width, +28 height).
 REX_HOOK_RAW(sub_82B5FE38) {
-  if (!REXCVAR_GET(me1_native_glyph_packer) || g_packing.test_and_set(std::memory_order_acquire)) {
+  if (!REXCVAR_GET(me2nx_native_glyph_packer) || g_packing.test_and_set(std::memory_order_acquire)) {
     __imp__sub_82B5FE38(ctx, base);
     return;
   }
@@ -239,7 +239,7 @@ struct GcHost {
   }
 };
 
-me1::GcPass<GcHost> g_gc;
+me2nx::GcPass<GcHost> g_gc;
 
 // The helper threads: asleep but for the ~10 ms of a collection. Above the threads they share their cores with, because
 // the game's thread waits for them.
@@ -249,7 +249,7 @@ class GcHelpers {
     if (!started_) {
       started_ = true;
       // Not std::thread::detach: the console's C library has none, it throws (run 13 ended there).
-      for (int i = 1; i <= REXCVAR_GET(me1_native_gc_helpers); ++i)
+      for (int i = 1; i <= REXCVAR_GET(me2nx_native_gc_helpers); ++i)
         banjo::renut_gpu::StartLongLivedThread(&Thread, 256u << 10);
     }
     {
@@ -296,9 +296,9 @@ void GcHelpers::Thread() {
 
 // void UObject::CollectGarbage(EObjectFlags keep, UBOOL full) [sub_82302CF0]
 REX_HOOK_RAW(sub_82302CF0) {
-  const me1::tick::Scope part(&ctx, me1::tick::kGc);
+  const me2nx::tick::Scope part(&ctx, me2nx::tick::kGc);
   const auto start = Clock::now();
-  if (!REXCVAR_GET(me1_native_gc)) {
+  if (!REXCVAR_GET(me2nx_native_gc)) {
     __imp__sub_82302CF0(ctx, base);
     REXLOG_INFO("[gc] the game's own code: {:.1f} ms", MsSince(start));
     return;
@@ -315,7 +315,7 @@ REX_HOOK_RAW(sub_82302CF0) {
     float seconds;
     std::memcpy(&seconds, &bits, 4);
     ctx.f1.f64 = double(seconds);
-    const me1::tick::Scope part(&ctx, me1::tick::kPurge);
+    const me2nx::tick::Scope part(&ctx, me2nx::tick::kPurge);
     Call(__imp__sub_823029B8, ctx, base, 0);
   };
 
@@ -325,7 +325,7 @@ REX_HOOK_RAW(sub_82302CF0) {
 
   const uint32_t array = frame.At(96);
   for (uint32_t i = 0; i < 16; i += 4) Store(base, array + i, 0);
-  me1::GcGlobals globals;
+  me2nx::GcGlobals globals;
   globals.class_class = Call(__imp__sub_82210A50, ctx, base);
   globals.first = Load(base, kFirstCollected);
   globals.permanent_low = Load(base, kPermanentPool);
@@ -338,13 +338,13 @@ REX_HOOK_RAW(sub_82302CF0) {
   GcHost host{ctx, base, array};
   static std::vector<uint32_t> unreachable;
   const auto pass_start = Clock::now();
-  const me1::GcCounts counts = g_gc.Run(base, globals, host, unreachable, [] { Helpers().Wake(); });
+  const me2nx::GcCounts counts = g_gc.Run(base, globals, host, unreachable, [] { Helpers().Wake(); });
   const double pass_ms = MsSince(pass_start);
   Store(base, kObjectsSeen, counts.seen);
   Call(__imp__sub_82248CC0, ctx, base, array);
 
   for (const uint32_t obj : unreachable)
-    if (base[obj + me1::kGcFlagLostByte] & me1::kGcFlagLost) Call(__imp__sub_8230B728, ctx, base, obj);
+    if (base[obj + me2nx::kGcFlagLostByte] & me2nx::kGcFlagLost) Call(__imp__sub_8230B728, ctx, base, obj);
   if (const uint32_t listener = Load(base, kListener))
     Call(GcHost::Functions().Get(Load(base, Load(base, listener) + 12)), ctx, base, listener);
   Store(base, kToPurge, 1);
@@ -367,18 +367,18 @@ REX_HOOK_RAW(sub_82302CF0) {
 // while deleting it looks at the clock only every 100 places of the list: here after every object, and the slice is
 // smaller in a frame that is full.
 REX_HOOK_RAW(sub_823029B8) {
-  const me1::tick::Scope part(&ctx, me1::tick::kPurge);
-  if (!REXCVAR_GET(me1_native_gc)) return __imp__sub_823029B8(ctx, base);
+  const me2nx::tick::Scope part(&ctx, me2nx::tick::kPurge);
+  if (!REXCVAR_GET(me2nx_native_gc)) return __imp__sub_823029B8(ctx, base);
   if (!Load(base, kToPurge)) return;
   const auto start = Clock::now();
   const bool timed = ctx.r3.u32 != 0;
-  const double limit_ms = part.inside() ? me1::tick::Limit(2.0, 1.0) : 2.0;
+  const double limit_ms = part.inside() ? me2nx::tick::Limit(2.0, 1.0) : 2.0;
   const auto over = [&] { return timed && MsSince(start) > limit_ms; };
   const Frame frame(ctx, base, 224);
   const auto virtual_function = [&](uint32_t obj, uint32_t at) {
     return GcHost::Functions().Get(Load(base, Load(base, obj) + at));
   };
-  const auto lost = [&](uint32_t obj) { return obj && (base[obj + me1::kGcFlagLostByte] & me1::kGcFlagLost); };
+  const auto lost = [&](uint32_t obj) { return obj && (base[obj + me2nx::kGcFlagLostByte] & me2nx::kGcFlagLost); };
   const auto count = [&] { return int32_t(Load(base, kObjects + 4)); };
   const auto object = [&](int32_t i) { return Load(base, Load(base, kObjects) + uint32_t(i) * 4); };
   constexpr int32_t kLook = 64;  // places without an object to delete pass quickly
@@ -426,7 +426,7 @@ REX_HOOK_RAW(sub_823029B8) {
         Store(base, kFreeingFlagged, before);
         Store(base, kFreeing, 0);
         index = int32_t(Load(base, kPurgeIndex));
-        if (part.inside()) ++me1::tick::g_state.deleted;
+        if (part.inside()) ++me2nx::tick::g_state.deleted;
       }
       Store(base, kPurgeIndex, uint32_t(++index));
       if (work || index % kLook == 0) late = over();
@@ -447,28 +447,28 @@ REX_HOOK_RAW(sub_823029B8) {
 // void TObjectIterator::operator++ [sub_82210970]: +0 the class, +4 the index in GObjObjects. An object that a
 // collection found unreachable is passed over, and while 0x82EAC8CC is 0 one that is still being loaded.
 REX_HOOK_RAW(sub_82210970) {
-  if (!REXCVAR_GET(me1_native_lookups)) {
+  if (!REXCVAR_GET(me2nx_native_lookups)) {
     __imp__sub_82210970(ctx, base);
     return;
   }
   const uint32_t iterator = ctx.r3.u32;
   const uint64_t skip = (1ull << 33) | (Load(base, 0x82EAC8CCu) == 0 ? 1ull << 42 : 0);
   Store(base, iterator + 4,
-        uint32_t(me1::NextObject(base, Load(base, kObjects), int32_t(Load(base, kObjects + 4)), Load(base, iterator), skip,
+        uint32_t(me2nx::NextObject(base, Load(base, kObjects), int32_t(Load(base, kObjects + 4)), Load(base, iterator), skip,
                                  int32_t(Load(base, iterator + 4)))));
 }
 
 // void FName::Init(FName* out, const wchar_t* text, int number, EFindName find, UBOOL split) [sub_82389648]. `find`: 0
 // only look, 1 add when it is not there, 2 also take over the text's capitals.
-static me1::NameLookup g_names;
+static me2nx::NameLookup g_names;
 REX_HOOK_RAW(sub_82389648) {
   constexpr uint32_t kReady = 0x82EC52B0u;
-  constexpr me1::NameLookup::Tables kTables{0x82E97C98u, 0x82E98098u};
-  if (REXCVAR_GET(me1_native_lookups) && ctx.r6.u32 != 2 && Load(base, kReady)) {
+  constexpr me2nx::NameLookup::Tables kTables{0x82E97C98u, 0x82E98098u};
+  if (REXCVAR_GET(me2nx_native_lookups) && ctx.r6.u32 != 2 && Load(base, kReady)) {
     uint32_t number = ctx.r5.u32, entry = 0;
     const auto answer = g_names.Find(base, kTables, ctx.r4.u32, ctx.r7.u32 == 1, number, entry);
-    const bool found = answer == me1::NameLookup::kFound;
-    if (found || (answer == me1::NameLookup::kNotFound && ctx.r6.u32 == 0)) {
+    const bool found = answer == me2nx::NameLookup::kFound;
+    if (found || (answer == me2nx::NameLookup::kNotFound && ctx.r6.u32 == 0)) {
       const uint32_t out = ctx.r3.u32;
       Store(base, out, found ? Load(base, entry) : 0);
       Store(base, out + 4, found ? number : 0);

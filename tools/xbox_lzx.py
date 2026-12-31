@@ -7,7 +7,7 @@ The packed data is a list of chunks, each a big-endian header and its bytes: `FF
 or only `packed size (u16)` for a full 32 KB chunk. The chunks' bytes together are one LZX stream (window 128 KB), as in
 Microsoft's cabinet format: 16-bit little-endian words read from the high bit down, blocks of three kinds (verbatim,
 aligned offset, uncompressed), Huffman trees whose code lengths are sent as differences from the block before.
-Written for small files (Dragon Age II's shaders, tools/me1_extract_shaders.py): it is slow on megabytes.
+Written for small files (Dragon Age II's shaders, tools/me2nx_extract_shaders.py): it is slow on megabytes.
 Checked against libmspack on all 442 of them; they are at most 6 KB, so the uncompressed block and the realignment after
 32 KB have not been met in real data.
 """

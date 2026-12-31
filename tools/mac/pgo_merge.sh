@@ -1,7 +1,7 @@
 #!/bin/bash
 # DAO-NX: PGO, step 2 of 3 on macOS (the counterpart of tools/nx/pgo_merge.sh, Lazarus's docs/pgo.md).
 #   1. PGO=generate bash tools/mac/build_switch.sh build   -> an instrumented NRO (out/nx-pgogen); play it on the
-#      console: it writes pgo/sa2_pgo_<N>.stream next to the NRO (/switch/me1-nx/pgo/), one file per session.
+#      console: it writes pgo/sa2_pgo_<N>.stream next to the NRO (/switch/me2-nx/pgo/), one file per session.
 #   2. bash tools/mac/pgo_merge.sh <folder with the .stream files>
 #      adds every session into the .gcda files of PROFILE (default out/pgo/profile, never committed) and fills in their
 #      summary (tools/pgo_summary.py; the stream API writes it as zero). An existing profile is moved aside first,

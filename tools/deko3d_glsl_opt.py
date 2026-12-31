@@ -1185,7 +1185,7 @@ def pass_expspec(text):
     two shifts, a conversion, an EX2 (quarter rate) and a multiply per component, at every pixel. In DAO 1754 of the
     pixel shaders' 2779 fetches (63 %) have it, and the adjust is almost always 0. Constant 913 = 1 (render/pipeline.cpp:
     the key's kKeyNoExpAdjust, set by the draw when no texture word of its fetches has an adjust,
-    me1_deko3d_exp_spec) makes each scale 1.0, which uam folds away with the multiply; its default 0 leaves the shader
+    me2nx_deko3d_exp_spec) makes each scale 1.0, which uam folds away with the multiply; its default 0 leaves the shader
     as it was. Exact: 2^0 is 1.0, and x * 1.0 is x. SvR2007-NX's plainfetch / fetchconv do this for the newer
     translator's sign / gamma / exponent block, a form DAO's shaders do not have. Pixel shaders only (DAO's vertex
     shaders have no such fetch); words of texture_indices only (v[0..23])."""

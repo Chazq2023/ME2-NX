@@ -14,7 +14,7 @@
 #            the host's thread count (12 here) is the limit, not memory.
 #   BUILD_DIR (default out/nx-dev, or out/nx with DEV=0) the build folder: a second build can compile beside one
 #            that is still linking.
-#   ME1_RENUT_GAME_HOOKS (default ON)  Renut's hooks on the game's own Direct3D; OFF: the renderer without them.
+#   ME2NX_RENUT_GAME_HOOKS (default ON)  Renut's hooks on the game's own Direct3D; OFF: the renderer without them.
 #   LOG=1 (default 0): a test build: it writes logs/ on the SD card and measures; without it nothing is written.
 #   PGO=generate|use (default none), PGO_DIR (default out/pgo/profile): profile-guided builds, as Lazarus's docs/pgo.md.
 #            generate: an instrumented NRO (out/nx-pgogen, no LTO) that writes pgo/sa2_pgo_<N>.stream next to itself
@@ -22,18 +22,18 @@
 #            profile; use: the build reads it (with DEV=0, the PGO + LTO release). A profile fits only the code it was
 #            recorded with: after a codegen change, record again.
 #
-# Output: out/sd/switch/me1-nx/me1.nro (copy the folder to the SD card's /switch/), and the unstripped ELF in
-# out/deployments/<sha256 of the NRO>/me1.elf for reading crash stacks. Build log: <build dir>-build.log.
+# Output: out/sd/switch/me2-nx/me2.nro (copy the folder to the SD card's /switch/), and the unstripped ELF in
+# out/deployments/<sha256 of the NRO>/me2.elf for reading crash stacks. Build log: <build dir>-build.log.
 #
 # The game's shaders: bash tools/mac/build_shaders.sh first (phase 6). It writes the shader table compiled into the NRO
 # and the files that go beside it (deko3d_glsl.bin, deko3d_shaders.bin), which step build copies into
-# out/sd/switch/me1-nx/. Without it the build still works, with an empty table: the renderer draws nothing.
+# out/sd/switch/me2-nx/. Without it the build still works, with an empty table: the renderer draws nothing.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 . "$ROOT/tools/mac/env.sh"
 JOBS=${JOBS:-6}
 LTO_JOBS=${LTO_JOBS:-6}
-HOOKS=${ME1_RENUT_GAME_HOOKS:-ON}
+HOOKS=${ME2NX_RENUT_GAME_HOOKS:-ON}
 if [ "${DEV:-1}" = 1 ]; then BUILD="$ROOT/out/nx-dev"; LTO=OFF; else BUILD="$ROOT/out/nx"; LTO=ON; fi
 PGO=${PGO:-}
 PGO_DIR=${PGO_DIR:-$ROOT/out/pgo/profile}
@@ -45,7 +45,7 @@ case "$PGO" in
   *) echo "PGO must be empty, generate or use (got $PGO)"; exit 1 ;;
 esac
 BUILD=${BUILD_DIR:-$BUILD}
-OUT_SD="$ROOT/out/sd/switch/me1-nx"
+OUT_SD="$ROOT/out/sd/switch/me2-nx"
 
 check_inputs() {
   [ -f "$ROOT/app/generated/rexglue.cmake" ] || { echo "app/generated missing: bash tools/mac/codegen.sh"; exit 1; }
@@ -99,7 +99,7 @@ step_configure() {
     -DPython3_EXECUTABLE="$(command -v python3)" -DPYTHON_EXECUTABLE="$(command -v python3)" \
     -DBANJO_DEKO3D_SPIRV_CROSS="$ROOT/out/deko3d_tools/spirv-cross-build/spirv-cross" \
     -DBANJO_DEKO3D_UAM="$ROOT/out/deko3d_tools/uam-build/uam" \
-    -DME1_RENUT_GAME_HOOKS=$HOOKS -DME2_PGO="$PGO" -DME2_PGO_DIR="$PGO_DIR" \
+    -DME2NX_RENUT_GAME_HOOKS=$HOOKS -DME2_PGO="$PGO" -DME2_PGO_DIR="$PGO_DIR" \
     > "$BUILD-configure.log" 2>&1 || { tail -40 "$BUILD-configure.log"; exit 1; }
   tail -3 "$BUILD-configure.log"
 }
@@ -133,12 +133,12 @@ step_build() {
       echo "build_switch: new PGO profile: the profiled targets' objects are recompiled"
     fi
   fi
-  # The build's identity in the log's first lines (me1_main.cpp reads it when present; not committed).
-  printf '#define ME1_BUILD_STAMP "%s %s%s"\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  # The build's identity in the log's first lines (me2nx_main.cpp reads it when present; not committed).
+  printf '#define ME2NX_BUILD_STAMP "%s %s%s"\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     "$(git -C "$ROOT" rev-parse --short HEAD)" "$(git -C "$ROOT" diff --quiet || echo '+dirty')" \
-    > "$ROOT/app/me1_src/me1_build_stamp.h"
-  # LOG=1: a test build, which writes its log and what each frame of the game's thread was spent on (me1_main.cpp).
-  [ "${LOG:-0}" = 1 ] && echo '#define ME1_TEST_LOG 1' >> "$ROOT/app/me1_src/me1_build_stamp.h"
+    > "$ROOT/app/me2nx_src/me2nx_build_stamp.h"
+  # LOG=1: a test build, which writes its log and what each frame of the game's thread was spent on (me2nx_main.cpp).
+  [ "${LOG:-0}" = 1 ] && echo '#define ME2NX_TEST_LOG 1' >> "$ROOT/app/me2nx_src/me2nx_build_stamp.h"
   local t0=$(date +%s)
   cmake --build "$BUILD" --target sa2 -j "$JOBS" > "$BUILD-build.log" 2>&1 ||
     { grep -n -m 30 -E "error|undefined reference" "$BUILD-build.log"; tail -20 "$BUILD-build.log"; exit 1; }
@@ -153,9 +153,9 @@ step_build() {
   local sha
   sha=$(shasum -a 256 "$BUILD/sa2.nro" | cut -c1-16)
   mkdir -p "$OUT_SD" "$ROOT/out/deployments/$sha"
-  cp -p "$BUILD/sa2.nro" "$OUT_SD/me1.nro"
-  cp -p "$BUILD/sa2" "$ROOT/out/deployments/$sha/me1.elf"
-  echo "NRO: $OUT_SD/me1.nro ($(du -h "$OUT_SD/me1.nro" | cut -f1)); ELF kept as out/deployments/$sha/me1.elf"
+  cp -p "$BUILD/sa2.nro" "$OUT_SD/me2.nro"
+  cp -p "$BUILD/sa2" "$ROOT/out/deployments/$sha/me2.elf"
+  echo "NRO: $OUT_SD/me2.nro ($(du -h "$OUT_SD/me2.nro" | cut -f1)); ELF kept as out/deployments/$sha/me2.elf"
   # The game's shaders beside the NRO (tools/mac/build_shaders.sh), when the table compiled in is the real one.
   local cache="$ROOT/app/out/renut_switch_release/shader_cache_switch.cpp" f
   if head -1 "$cache" | grep -qF "an EMPTY shader table"; then

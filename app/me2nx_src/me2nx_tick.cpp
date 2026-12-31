@@ -1,10 +1,10 @@
-// ME1-NX (2026-12-30): the frames of the game's own thread: their parts (me1_tick.h), the time loading gets in them, and
+// ME1-NX (2026-12-30): the frames of the game's own thread: their parts (me2nx_tick.h), the time loading gets in them, and
 // what a test build says about them.
 //
 // Run 14 (handheld, CPU 1326 MHz) had stretches of up to a second at 18 to 25 fps in the busy fights. The GPU was not
 // late; this thread had ~48 ms of work where the frames around had 20 to 25, and most of the stretches began at a garbage
 // collection and had the SD card busy: an area going, the next one coming.
-#include "me1_tick.h"
+#include "me2nx_tick.h"
 
 #include <string>
 
@@ -16,10 +16,10 @@
 #include <rex/platform.h>
 #include <rex/ppc.h>
 
-REXCVAR_DEFINE_BOOL(me1_loading_budget, true, "ME1/CPU",
+REXCVAR_DEFINE_BOOL(me2nx_loading_budget, true, "ME2/CPU",
                     "Loading in play gets no more of a frame than the rest of it leaves; off = the game's fixed times")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_BOOL(me1_diag_tick, false, "ME1/Diagnostics",
+REXCVAR_DEFINE_BOOL(me2nx_diag_tick, false, "ME2/Diagnostics",
                     "What the frames of the game's own thread were spent on: a [tick] line for the longest of each second "
                     "(over 30 ms) and for the average of every 10 s")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
@@ -37,7 +37,7 @@ REX_EXTERN(__imp__sub_824B88B0);  // UGameViewportClient::Draw
 
 namespace {
 
-using namespace me1::tick;
+using namespace me2nx::tick;
 
 // A recording for a profile-guided build runs at a third of the speed: every frame would be late and nothing would load.
 #if defined(SA2_PGO_GENERATE)
@@ -118,7 +118,7 @@ REX_HOOK_RAW(sub_82215080) {
   for (const double ms : s.ms) work += ms;
   const double usual = std::min(work - s.ms[kLoading] - s.ms[kBlocking] - s.ms[kPurge] - s.ms[kGc], kUsualMost);
   s.usual = std::max(usual, s.usual + (usual - s.usual) * 0.1);
-  static const bool tell = REXCVAR_GET(me1_diag_tick);
+  static const bool tell = REXCVAR_GET(me2nx_diag_tick);
   if (tell) Tell(s, work);
 }
 
@@ -127,7 +127,7 @@ REX_HOOK_RAW(sub_8231BAD0) {
   const bool limited = ctx.r3.u32 != 0;
   const Scope part(&ctx, limited ? kLoading : kBlocking);
   if (limited && part.inside()) {
-    static const bool budget = REXCVAR_GET(me1_loading_budget);
+    static const bool budget = REXCVAR_GET(me2nx_loading_budget);
     double ms = ctx.f1.f64 * 1000.0;
     if (budget && !kRecording) ms = Limit(ms, kLeastLoadingMs);
     g_state.loading_limit += ms;
@@ -136,15 +136,15 @@ REX_HOOK_RAW(sub_8231BAD0) {
   __imp__sub_8231BAD0(ctx, base);
 }
 
-#define ME1_TICK_PART(function, part)  \
+#define ME2NX_TICK_PART(function, part)  \
   REX_HOOK_RAW(function) {             \
     const Scope scope(&ctx, part);     \
     __imp__##function(ctx, base);      \
   }
 
-ME1_TICK_PART(sub_822FE760, kWait)
-ME1_TICK_PART(sub_82485D60, kWorld)
-ME1_TICK_PART(sub_82485058, kActors)
-ME1_TICK_PART(sub_824514B8, kScripts)
-ME1_TICK_PART(sub_823A0268, kStreaming)
-ME1_TICK_PART(sub_824B88B0, kScreens)
+ME2NX_TICK_PART(sub_822FE760, kWait)
+ME2NX_TICK_PART(sub_82485D60, kWorld)
+ME2NX_TICK_PART(sub_82485058, kActors)
+ME2NX_TICK_PART(sub_824514B8, kScripts)
+ME2NX_TICK_PART(sub_823A0268, kStreaming)
+ME2NX_TICK_PART(sub_824B88B0, kScreens)

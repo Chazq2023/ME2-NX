@@ -82,8 +82,8 @@ def select_pipeline(flavor_toml):
 def main():
     gen = sys.argv[sys.argv.index('--gen') + 1] if '--gen' in sys.argv else GEN
     scratch = gen != GEN  # a copy for measurements (tools/scratch_ab.py): no localized copies, no flavour file
-    # DAO-NX (2026-12-28): DAO's flavour (me1_manifest.toml includes it); app/codegen_flavor.toml is ME2's.
-    flavor_toml = open(os.path.join(APP, 'me1_codegen_flavor.toml'), encoding='utf-8').read()
+    # DAO-NX (2026-12-28): DAO's flavour (me2nx_manifest.toml includes it); app/codegen_flavor.toml is ME2's.
+    flavor_toml = open(os.path.join(APP, 'me2nx_codegen_flavor.toml'), encoding='utf-8').read()
     flavor, optimised = select_pipeline(flavor_toml)
     # me2-nx-deko: no tools/mgr_repair_branches.py (MGR's jump tables, MGR's addresses).
     trees = [t for t in ('default', 'data_dll') if os.path.isdir(os.path.join(gen, t))]
@@ -160,8 +160,8 @@ def main():
     # store per guest store), so the functions' control flow, and the PGO profile made on it, stay as they were.
     # DAO-NX (2026-12-28): not run yet. A byte store per guest store, on the game's own threads, which are DAO's limit
     # (run 18), to save hashing on Renut's render thread, which is not; to be measured before it goes in. DAO's tiled
-    # textures are hashed whole without the cards (me1_renut_tiled_whole_hash).
-    if os.environ.get('ME1_STORE_CARDS') == '1':
+    # textures are hashed whole without the cards (me2nx_renut_tiled_whole_hash).
+    if os.environ.get('ME2NX_STORE_CARDS') == '1':
         run(tool('store_cards.py'), '--gen', os.path.join(gen, 'default'), '--hot', '-')
     # ME1-NX (2026-12-30): the game's loops over actors and components ask for the memory of the next ones early. Last.
     if optimised:

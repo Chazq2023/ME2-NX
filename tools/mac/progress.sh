@@ -4,7 +4,7 @@
 #   bash tools/mac/progress.sh          (Ctrl-C ends the view, not the build)
 #
 # Shows the shader build (tools/mac/build_shaders.sh), the NRO build (tools/mac/build_switch.sh) or an upload to the
-# console (tools/me1_upload.py).
+# console (tools/me2nx_upload.py).
 cd "$(dirname "$0")/../.." || exit 1
 W=out/shaders
 count() { find "$1" -name "$2" 2>/dev/null | wc -l | tr -d ' '; }
@@ -50,7 +50,7 @@ while :; do
     n=$(grep -oE '^\[[0-9]+/[0-9]+\]' "$(ls -t out/nx*-build.log 2>/dev/null | head -1)" 2>/dev/null | tail -1 | tr -d '[]')
     lines+=("NRO  $(bar "${n%/*}" "${n#*/}")")
   fi
-  running tools/me1_upload.py && lines+=("copy to the Switch  $(tail -1 out/upload.log 2>/dev/null)")
+  running tools/me2nx_upload.py && lines+=("copy to the Switch  $(tail -1 out/upload.log 2>/dev/null)")
   if [ ${#lines[@]} = 0 ]; then
     lines+=("nothing is running now")
     [ -f out/upload.log ] && lines+=("last copy: $(tail -1 out/upload.log)")

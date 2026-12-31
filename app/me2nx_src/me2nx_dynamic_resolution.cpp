@@ -3,7 +3,7 @@
 // settings", "for docked it should go to 540p, for handheld it should go to 480p as the lowest".
 //
 // WHAT
-//   With me1_dynamic_resolution on, the scene's height moves between the one chosen in the menu (sa2_render_height_*,
+//   With me2nx_dynamic_resolution on, the scene's height moves between the one chosen in the menu (sa2_render_height_*,
 //   the top) and the mode's floor (480 handheld, 540 docked), a step at a time over the heights Renut draws at (480,
 //   540, 720, 1080: RenderScale codes 1, 4, 0, 2). FSR (EASU + RCAS) still upscales to the screen's 720p / 1080p at
 //   every step; only the scene's own resolution moves.
@@ -13,15 +13,15 @@
 //   At each Swap (LatchResolutionScaleLocked, the render thread) it looks at the GPU's time a frame (video.cpp's
 //   command-list spans, about the last half second: banjo::renut_gpu::RecentGpuFrameMs; the waits for the CPU left out),
 //   so a frame held back by the CPU never lowers the resolution:
-//   - down a step when the GPU has taken more than me1_dynamic_down_ms (32.0: 30 fps is 33.3 ms) for
-//     me1_dynamic_down_s (0.5 s);
-//     ME1-NX (2026-12-30, run 6): or when the last four frames took more than me1_dynamic_fast_down_ms (33.5) for
-//     me1_dynamic_fast_down_s (0.15 s): at the cutscene's cuts to the Normandy's deck (22 to 37 ms) the half second's
+//   - down a step when the GPU has taken more than me2nx_dynamic_down_ms (32.0: 30 fps is 33.3 ms) for
+//     me2nx_dynamic_down_s (0.5 s);
+//     ME1-NX (2026-12-30, run 6): or when the last four frames took more than me2nx_dynamic_fast_down_ms (33.5) for
+//     me2nx_dynamic_fast_down_s (0.15 s): at the cutscene's cuts to the Normandy's deck (22 to 37 ms) the half second's
 //     average and its wait were a second of 35 to 45 ms frames; a single long frame at a cut does not reach it;
-//   - up a step when the GPU's time, as it would be at the step above, stays under me1_dynamic_up_ms (30.5) for
-//     me1_dynamic_up_s (2 s): the time now, of which me1_dynamic_scaled_share (0.7) grows with the pixels and the rest
+//   - up a step when the GPU's time, as it would be at the step above, stays under me2nx_dynamic_up_ms (30.5) for
+//     me2nx_dynamic_up_s (2 s): the time now, of which me2nx_dynamic_scaled_share (0.7) grows with the pixels and the rest
 //     (FSR, the HUD, the shadow map, per-draw work) does not;
-//   - at least me1_dynamic_hold_s (5 s) after the last change before going up, twice as long (up to 40 s) after an up
+//   - at least me2nx_dynamic_hold_s (5 s) after the last change before going up, twice as long (up to 40 s) after an up
 //     that had to come down again within 10 s, back to 5 s after 30 s without a change;
 //   - a change of height makes the scene's targets again at their next use (one long frame, ~75 ms in run 29's menu
 //     switches), hence the holds.
@@ -36,26 +36,26 @@
 
 #include "renut_engine/gpu/banjo_renut_tuning.h"
 
-REXCVAR_DEFINE_BOOL(me1_dynamic_resolution, false, "ME1/Renderer",
+REXCVAR_DEFINE_BOOL(me2nx_dynamic_resolution, false, "ME2/Renderer",
                     "Dynamic resolution (options menu): the scene's height drops a step, down to 480p handheld / 540p "
                     "docked, while the GPU cannot keep 30 fps, and goes back up to sa2_render_height_* when it can");
-REXCVAR_DEFINE_DOUBLE(me1_dynamic_down_ms, 32.0, "ME1/Renderer",
+REXCVAR_DEFINE_DOUBLE(me2nx_dynamic_down_ms, 32.0, "ME2/Renderer",
                       "Dynamic resolution: a step down when the GPU's time a frame stays above this (ms)");
-REXCVAR_DEFINE_DOUBLE(me1_dynamic_down_s, 0.5, "ME1/Renderer",
-                      "Dynamic resolution: how long the GPU's time must stay above me1_dynamic_down_ms (s)");
-REXCVAR_DEFINE_DOUBLE(me1_dynamic_fast_down_ms, 33.5, "ME1/Renderer",
+REXCVAR_DEFINE_DOUBLE(me2nx_dynamic_down_s, 0.5, "ME2/Renderer",
+                      "Dynamic resolution: how long the GPU's time must stay above me2nx_dynamic_down_ms (s)");
+REXCVAR_DEFINE_DOUBLE(me2nx_dynamic_fast_down_ms, 33.5, "ME2/Renderer",
                       "Dynamic resolution: a step down at once when the GPU's last four frames stay above this (ms); 0 = "
-                      "only me1_dynamic_down_ms");
-REXCVAR_DEFINE_DOUBLE(me1_dynamic_fast_down_s, 0.15, "ME1/Renderer",
-                      "Dynamic resolution: how long the last four frames' time must stay above me1_dynamic_fast_down_ms (s)");
-REXCVAR_DEFINE_DOUBLE(me1_dynamic_up_ms, 30.5, "ME1/Renderer",
+                      "only me2nx_dynamic_down_ms");
+REXCVAR_DEFINE_DOUBLE(me2nx_dynamic_fast_down_s, 0.15, "ME2/Renderer",
+                      "Dynamic resolution: how long the last four frames' time must stay above me2nx_dynamic_fast_down_ms (s)");
+REXCVAR_DEFINE_DOUBLE(me2nx_dynamic_up_ms, 30.5, "ME2/Renderer",
                       "Dynamic resolution: a step up when the GPU's time, as it would be one step higher, stays under "
                       "this (ms)");
-REXCVAR_DEFINE_DOUBLE(me1_dynamic_up_s, 2.0, "ME1/Renderer",
+REXCVAR_DEFINE_DOUBLE(me2nx_dynamic_up_s, 2.0, "ME2/Renderer",
                       "Dynamic resolution: how long the room for a step up must last (s)");
-REXCVAR_DEFINE_DOUBLE(me1_dynamic_hold_s, 5.0, "ME1/Renderer",
+REXCVAR_DEFINE_DOUBLE(me2nx_dynamic_hold_s, 5.0, "ME2/Renderer",
                       "Dynamic resolution: the least time after a change before a step up (s)");
-REXCVAR_DEFINE_DOUBLE(me1_dynamic_scaled_share, 0.7, "ME1/Renderer",
+REXCVAR_DEFINE_DOUBLE(me2nx_dynamic_scaled_share, 0.7, "ME2/Renderer",
                       "Dynamic resolution: the share of the GPU's time that grows with the scene's pixels (the guess "
                       "for a step up)");
 
@@ -115,7 +115,7 @@ void Report(Clock::time_point now) {
 
 void Change(int32_t to, Clock::time_point now, float gpu_ms, double predicted_ms) {
   const bool up = to > g.height;
-  static const double base_hold = REXCVAR_GET(me1_dynamic_hold_s);
+  static const double base_hold = REXCVAR_GET(me2nx_dynamic_hold_s);
   if (!up && g.last_was_up && now - g.changed < std::chrono::seconds(10))
     g.hold_s = std::min(40.0, std::max(base_hold, g.hold_s) * 2.0);  // the step up did not hold: wait longer
   if (up)
@@ -132,8 +132,8 @@ void Change(int32_t to, Clock::time_point now, float gpu_ms, double predicted_ms
 
 }  // namespace
 
-int32_t Me1DynamicHeight(bool docked, int32_t chosen) {
-  const bool on = REXCVAR_GET(me1_dynamic_resolution);
+int32_t Me2nxDynamicHeight(bool docked, int32_t chosen) {
+  const bool on = REXCVAR_GET(me2nx_dynamic_resolution);
   const Clock::time_point now = Clock::now();
   const int32_t floor = docked ? kFloorDocked : kFloorHandheld;
   if (!on || IndexOf(chosen) < 0 || chosen <= floor) {
@@ -143,7 +143,7 @@ int32_t Me1DynamicHeight(bool docked, int32_t chosen) {
     g_height_now.store(0, std::memory_order_relaxed);
     return chosen;
   }
-  static const double base_hold = REXCVAR_GET(me1_dynamic_hold_s);
+  static const double base_hold = REXCVAR_GET(me2nx_dynamic_hold_s);
   if (!g.on || g.docked != docked || g.top != chosen) {
     REXLOG_INFO("[dynres] on, {} mode: {}p, down to {}p while the GPU cannot keep 30 fps", docked ? "docked" : "handheld",
                 chosen, floor);
@@ -165,11 +165,11 @@ int32_t Me1DynamicHeight(bool docked, int32_t chosen) {
   g.last_tick = now;
   Report(now);
 
-  static const double down_ms = REXCVAR_GET(me1_dynamic_down_ms);
-  static const double down_s = REXCVAR_GET(me1_dynamic_down_s);
-  static const double up_ms = REXCVAR_GET(me1_dynamic_up_ms);
-  static const double up_s = REXCVAR_GET(me1_dynamic_up_s);
-  static const double share = std::clamp(REXCVAR_GET(me1_dynamic_scaled_share), 0.0, 1.0);
+  static const double down_ms = REXCVAR_GET(me2nx_dynamic_down_ms);
+  static const double down_s = REXCVAR_GET(me2nx_dynamic_down_s);
+  static const double up_ms = REXCVAR_GET(me2nx_dynamic_up_ms);
+  static const double up_s = REXCVAR_GET(me2nx_dynamic_up_s);
+  static const double share = std::clamp(REXCVAR_GET(me2nx_dynamic_scaled_share), 0.0, 1.0);
   const float gpu_ms = RecentGpuFrameMs();
   const double since_change = std::chrono::duration<double>(now - g.changed).count();
   if (gpu_ms <= 0.0f || since_change < 1.0) {  // no figure yet, or still the frames of the old height in it
@@ -182,8 +182,8 @@ int32_t Me1DynamicHeight(bool docked, int32_t chosen) {
 
   const int i = IndexOf(g.height);
   // Down, quickly: the last few frames are clearly over (run 6).
-  static const double fast_ms = REXCVAR_GET(me1_dynamic_fast_down_ms);
-  static const double fast_s = REXCVAR_GET(me1_dynamic_fast_down_s);
+  static const double fast_ms = REXCVAR_GET(me2nx_dynamic_fast_down_ms);
+  static const double fast_s = REXCVAR_GET(me2nx_dynamic_fast_down_s);
   const float quick_ms = QuickGpuFrameMs();
   if (g.height > floor && i > 0 && fast_ms > 0.0 && quick_ms > fast_ms) {
     if (!g.quick) {
@@ -229,7 +229,7 @@ int32_t Me1DynamicHeight(bool docked, int32_t chosen) {
   return g.height;
 }
 
-int32_t Me1DynamicHeightNow() {
+int32_t Me2nxDynamicHeightNow() {
   return g_height_now.load(std::memory_order_relaxed);
 }
 

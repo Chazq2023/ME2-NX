@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The call tree of every stutter in logs/rex/rex_hitches.log (sdk/src/ui/switch_perf.cpp, switch_profile_stacks = true).
 
-  python3 tools/hitch_report.py rex_hitches.log --elf out/deployments/<id>/me1.elf [--min 45] [--max 2000]
+  python3 tools/hitch_report.py rex_hitches.log --elf out/deployments/<id>/me2.elf [--min 45] [--max 2000]
           [--thread X82216EF0] [--percent 8] [--flat 12] [--hitch 3,5]
 
 The ELF must be the one of the NRO that wrote the log. For each stutter: its length, the functions the time was in

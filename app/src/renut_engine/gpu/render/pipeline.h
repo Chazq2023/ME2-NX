@@ -94,12 +94,12 @@ struct PipelineKey {
 // ME2 (2026-11-12, me2_renut_poly_offset_dynamic, backported from the Dunwall port): the draw sets the depth bias (the
 // polygon offset) itself; the key's depth_bias fields are 0 and the pipeline is built with a dynamic bias.
 constexpr uint32_t kKeyDynamicBias = 4u;
-// DAO-NX (2026-12-29, round 31, me1_deko3d_exp_spec): no texture word of the draw's fetches has an exponent adjust
+// DAO-NX (2026-12-29, round 31, me2nx_deko3d_exp_spec): no texture word of the draw's fetches has an exponent adjust
 // (bits 20-25, kExpAdjustShift): the pixel shader's constant 913 = 1 (tools/deko3d_glsl_opt.py pass expspec drops the
 // 2^adjust scale of every fetch). A specialised key: drawn with the generic one (the bit clear: the adjust read at run
 // time, the same result) while a prebuild worker builds it.
 constexpr uint32_t kKeyNoExpAdjust = 8u;
-bool ExpSpecOn();  // me1_deko3d_exp_spec
+bool ExpSpecOn();  // me2nx_deko3d_exp_spec
 
 // banjo-nx (banjo_gpu_blend_skip): for the key's other fields, 1 when its one target keeps its value for a source alpha
 // of 0 or less, 2 when it does for a whole source of 0 or less, 0 otherwise (shader_common.h, banjoBlendSkip).
@@ -149,7 +149,7 @@ void PrepareListedPipelines(const std::function<bool(uint32_t, uint32_t)> &progr
 void RenderThreadBuildCounts(uint64_t &count, uint64_t &ns);
 
 // The game made a shader object of this cache entry (any thread, any time).
-// pixel: ME1-NX (me1_shader_preload): its generic variants are read ahead.
+// pixel: ME1-NX (me2nx_shader_preload): its generic variants are read ahead.
 void PipelineShaderLoaded(const ShaderCacheEntry *entry, bool pixel);
 
 // For the memory report: pipelines the draws use, pipelines built ahead from

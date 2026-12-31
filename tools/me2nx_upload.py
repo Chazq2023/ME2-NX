@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """ME1-NX (2026-12-30): your files to the Switch's SD card over FTP (ftpd running on the console, no game running).
 
-    python3 tools/me1_upload.py --host <the address ftpd shows> [--port 5000] [--remote /switch/me1-nx] FROM[=TO] ...
+    python3 tools/me2nx_upload.py --host <the address ftpd shows> [--port 5000] [--remote /switch/me2-nx] FROM[=TO] ...
 
 FROM: a file or a folder; TO: its place below --remote (default: its own name). Example, the game, the DLC and the port:
 
-    python3 tools/me1_upload.py --host <address> assets/game_root out/dlc_sd/switch/me1-nx/me1 \\
-        out/sd/switch/me1-nx/me1.nro
+    python3 tools/me2nx_upload.py --host <address> assets/game_root out/dlc_sd/switch/me2-nx/me2 \\
+        out/sd/switch/me2-nx/me2.nro
 
 Writes only below --remote and deletes nothing. A file that is there with the same size is skipped (so a second run goes
 on where the first stopped), except with --force. --verify reads the files named (not the folders) back and compares
@@ -82,7 +82,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--host', required=True)
     ap.add_argument('--port', type=int, default=5000)
-    ap.add_argument('--remote', default='/switch/me1-nx')
+    ap.add_argument('--remote', default='/switch/me2-nx')
     ap.add_argument('--force', action='store_true', help='send the files that are there with the same size too')
     ap.add_argument('--verify', action='store_true', help='read the single files back and compare them')
     ap.add_argument('--log', default=os.path.join(ROOT, 'out', 'upload.log'))

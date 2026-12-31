@@ -1,0 +1,20 @@
+# ReXGlue recompilation manifest for Mass Effect 2 (Xbox 360, title 454108CE), default.xex 0.0.0.1. No title update is used.
+#
+# The two discs' programs (media 6EE5A52F and 027D8AAF) are the same: decrypted and decompressed they differ in one byte of
+# 22,085,632, the digit of the resource "DiscNum" at 0x83506600 (compared 2026-12-31). Disc 1's is translated.
+#
+# The project keeps the name "sa2" (the prefix of the generated files): the CMake files and the renderer inherited from
+# ME1-NX, DAO2-NX and DAO-NX read those names.
+
+[project]
+name = "sa2"
+sdk_version = "0.10.0"
+game_root = "../assets/game_root"
+
+[entrypoint]
+file_path = "../assets/game_root/default.xex"
+out_directory_path = "generated/default"
+
+# me2nx_overrides.toml: function entries and jump tables static discovery missed. me2nx_codegen_flavor.toml: the
+# generator's optimisation options (tools/post_codegen.py follows the generator in tools/mac/codegen.sh).
+includes = ["me2nx_overrides.toml", "me2nx_codegen_flavor.toml"]
