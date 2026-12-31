@@ -25,6 +25,8 @@
 #include <rex/platform.h>
 
 #include "me2nx_frame_diag.h"
+#include "me2nx_frame_pacing.h"
+#include "me2nx_logging.h"
 #include "renut_engine/gpu/banjo_renut_deko3d.h"
 #include "renut_engine/gpu/banjo_renut_tuning.h"
 #include "renut_engine/gpu/overlay/app_integration.h"
@@ -79,11 +81,14 @@ struct State {
 State g_state;  // the Swap's thread only
 
 // gpu-fsr-shadows (2026-12-28): the options menu's frame counter (me2nx_show_fps): the frames of the last half second.
+// ME1-NX (2026-12-31): the images the screen showed, where that is known (me2nx_frame_pacing.h), not the game's frames: with
+// one in hand the two are not the same.
 struct Counter {
   bool init = false;
   Clock::time_point start{};
   uint32_t frames = 0;
   double worst = 0.0;
+  uint64_t images = 0, since = 0;  // on the screen when the half second began
 };
 Counter g_counter;  // the Swap's thread only
 std::atomic<float> g_shown_fps{0.0f}, g_shown_ms{0.0f}, g_shown_worst{0.0f};
@@ -100,8 +105,15 @@ void CountFrame(Clock::time_point now, double frame_ms) {
   const double secs = std::chrono::duration<double>(now - c.start).count();
   if (secs < 0.5)
     return;
-  g_shown_fps.store(float(double(c.frames) / secs), std::memory_order_relaxed);
-  g_shown_ms.store(float(secs * 1000.0 / double(c.frames)), std::memory_order_relaxed);
+  double average = secs * 1000.0 / double(c.frames);
+  if (uint64_t images = 0, since = 0; me2nx::pacing::OnScreen(images, since)) {
+    if (c.images && images > c.images && since > c.since)
+      average = double(since - c.since) / 1e6 / double(images - c.images);
+    c.images = images;
+    c.since = since;
+  }
+  g_shown_fps.store(float(1000.0 / average), std::memory_order_relaxed);
+  g_shown_ms.store(float(average), std::memory_order_relaxed);
   g_shown_worst.store(float(c.worst), std::memory_order_relaxed);
   c.start = now;
   c.frames = 0;
@@ -120,7 +132,7 @@ void OnFrame(double work_ms, double sleep_ms) {
   char threads[320] = "";
 #if REX_PLATFORM_SWITCH
   static const bool spike_threads = REXCVAR_GET(me2nx_diag_spike_threads);
-  if (spike_threads)
+  if (spike_threads || me2nx::logging::On())
     RexSwitchPerfThreadsSince(spike_ms > 0 && work_ms >= double(spike_ms) ? threads : nullptr, sizeof(threads), 2.0);
 #endif
   if (!s.init) {

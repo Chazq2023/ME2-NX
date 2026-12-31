@@ -36,6 +36,7 @@
 #include "renut_engine/gpu/d3d/d3d.h"
 #include "renut_engine/gpu/render/format.h"
 #include "renut_engine/gpu/render/frame_dump.h"
+#include "renut_engine/gpu/render/masked_depth.h"  // ME1-NX
 #include "renut_engine/gpu/render/resolve_conversion.h"
 #include "renut_engine/gpu/guest/guest_memory.h"
 #include "renut_engine/gpu/sa2_line_compare.h"
@@ -198,6 +199,10 @@ REXCVAR_DEFINE_BOOL(me2_renut_color_handover, false, "ME2/Renderer",
                     "copy at all). Any other write draws the copy first ('[color-handover]' lines every 10 s; A/B kind "
                     "color_handover)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(me2nx_renut_scene_keep, true, "ME2/Renderer",
+                    "A shadowed light's copy of the scene out of EDRAM and back is left out: the scene's target keeps its "
+                    "picture meanwhile ('[scene-keep]' lines every 10 s)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(me2_renut_gpu_profile_quads, true, "ME2/Diagnostics",
                     "With renut_gpu_profile: draws of at most 6 vertices (full-screen passes) get their own kind in the "
                     "GPU profile by pixel shader ('quads ...'); only the frames the profile times are affected")
@@ -232,6 +237,11 @@ REXCVAR_DEFINE_BOOL(me2_renut_draw_fastpath, true, "ME2/Renderer",
                     "deko3d: a chain draw whose device changed only in its vertex streams, index buffer, vertex fetch "
                     "constants and declaration chunks (their other bytes the same) binds only its geometry, pushes its "
                     "float constants and draws on the previous draw's state. Off: the full path for every draw")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(me2nx_renut_masked_early_z, true, "ME2/Renderer",
+                    "GPU (2026-12-31): the colour draw of a cut-out material (leaves, fences) whose triangles the depth "
+                    "pass drew already goes without its depth write, so the depth test comes before the pixel shader and "
+                    "hidden leaves are not shaded. The same picture. Off: as the game draws it")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(sa2_renut_inline_line_compare, true, "SA2/Renderer",
                     "Renut's renderer on deko3d: the pushed shared constants' 64-byte lines are compared with what the "
@@ -280,6 +290,8 @@ REXCVAR_DEFINE_BOOL(sa2_renut_lean_diagnostics, true, "SA2/Renderer",
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 REXCVAR_DECLARE(bool, sa2_renut_neon_compare);  // sa2-nx (2026-10-20): backend/queued.cpp
+
+REXCVAR_DECLARE(bool, me2_renut_fxaa);  // render/textures.cpp
 
 namespace renut::gpu {
 static u32 g_diagnostic_scene_depth = 0;
@@ -1369,6 +1381,10 @@ void DepthHandOverBeforeBindLocked(HostSurface *surface, const plume::RenderRect
 void ColorHandOverBeforeBindLocked(HostSurface *surface, bool take);
 bool ColorMaterialiseLocked(HostTexture &d, int reason);
 uint32_t ColorHandOverSlotLocked(HostTexture &d, const plume::RenderComponentMapping &mapping, BindEffects *fx);
+// ME1-NX (2026-12-31, me2nx_renut_scene_keep; "The scene kept across a shadowed light" below).
+bool SceneKeepRestoreLocked(const GuestDevice &device, const Targets &t, const ShaderRecord &ps);
+bool SceneKeepHoldClearLocked(HostSurface *surface, const float color[4]);
+bool g_scene_kept = false;  // a scene is kept, and not yet put back
 // Whether 's' is a colour or the depth target of 't' (a destination is not sampled from the image of its draw's target).
 inline bool SurfaceIsDrawTarget(const HostSurface *s, const Targets *t) {
   if (!s || !t)
@@ -1770,6 +1786,21 @@ inline void NoteWriteSeq(const HostSurface *surface) {
   newest = std::max(newest, surface->write_seq);
 }
 
+// The view over the target's EDRAM that was written last, when that was after the target; or none.
+HostSurface *NewerAliasLocked(const HostSurface *target) {
+  static std::vector<HostSurface *> found;
+  ColorAliasesLocked(target, found);
+  HostSurface *source = nullptr;
+  uint64_t newest = target->write_seq;
+  for (HostSurface *alias : found) {
+    if (alias->write_seq > newest) {
+      newest = alias->write_seq;
+      source = alias;
+    }
+  }
+  return source;
+}
+
 // me2-nx-deko (2026-10-25, me2_renut_edram_7e3_alias): ME2 (UE3) keeps its HDR scene in EDRAM as 2_10_10_10_FLOAT (7e3).
 // Before each shadowed light it resolves the scene, draws the light's shadows into the same EDRAM through an 8888 view
 // (cleared white), then writes the scene back through a 2_10_10_10 view: the shader stores the resolved 7e3 bits as
@@ -1786,16 +1817,7 @@ void SyncEdramAliasLocked(HostSurface *target) {
   const u32 source_format = target_format == 3 ? 2 : 3;
   if (g_format_write_seq[source_format] <= target->write_seq)
     return;  // no surface of the other view's format written after this one
-  static std::vector<HostSurface *> found;
-  ColorAliasesLocked(target, found);
-  HostSurface *source = nullptr;
-  uint64_t newest = target->write_seq;
-  for (HostSurface *alias : found) {
-    if (alias->write_seq > newest) {
-      newest = alias->write_seq;
-      source = alias;
-    }
-  }
+  HostSurface *source = NewerAliasLocked(target);
   // Only when the newest content is the other view's (a clear reaches every view with the same order).
   if (!source || ((source->color_info >> 16) & 0xF) != source_format ||
       source->samples != plume::RenderSampleCount::COUNT_1 ||
@@ -1878,12 +1900,19 @@ bool UiUpscaleSurfaceLocked(HostSurface *low, HostSurface *high) {
   if (low_slot == kInvalidDescriptor)
     return false;
   const uint32_t low_w = low->scale.Size(low->width), low_h = low->scale.Size(low->height);
-  static const uint32_t kProfileLabel = gpu_profile::Label("final pass FXAA");
-  gpu_profile::Mark(s, kProfileLabel);
-  HostTexture *aa = UiFxaaSurfaceLocked(low_slot, low->format, low_w, low_h, low->scale);
-  if (!aa)
-    return false;
-  TransitionTextureLocked(aa, plume::RenderTextureLayout::SHADER_READ);
+  // ME1-NX (2026-12-31): the options menu's "Anti-aliasing" (me2_renut_fxaa) was not asked here: FXAA ran with it off too
+  // (0.9 ms). Off, the upscale reads the tonemapped scene itself: the target is exactly low_w x low_h.
+  const bool fxaa = REXCVAR_GET(me2_renut_fxaa);
+  uint32_t scene_slot = low_slot;
+  if (fxaa) {
+    static const uint32_t kProfileLabel = gpu_profile::Label("final pass FXAA");
+    gpu_profile::Mark(s, kProfileLabel);
+    HostTexture *aa = UiFxaaSurfaceLocked(low_slot, low->format, low_w, low_h, low->scale);
+    if (!aa)
+      return false;
+    TransitionTextureLocked(aa, plume::RenderTextureLayout::SHADER_READ);
+    scene_slot = aa->slot;
+  }
   // me2_renut_ui_upscale(_ab_s): this frame's upscale, 0 = EASU, 1 = bilinear, 2 = bicubic.
   static const int32_t upscale_cvar = REXCVAR_GET(me2_renut_ui_upscale);
   static const int32_t upscale_ab_s = REXCVAR_GET(me2_renut_ui_upscale_ab_s);
@@ -1919,7 +1948,8 @@ bool UiUpscaleSurfaceLocked(HostSurface *low, HostSurface *high) {
   HostTexture *up_out = nullptr;
   if (rcas && out.right > 0 && out.bottom > 0) {
     gpu_profile::Mark(s, kUpscaleProfileLabels[mode]);
-    up_out = UiUpscaleScratchLocked(aa, upscale_ps, high->format, uint32_t(out.right), uint32_t(out.bottom), high->scale);
+    up_out = UiUpscaleScratchLocked(scene_slot, low_w, low_h, upscale_ps, high->format, uint32_t(out.right),
+                                    uint32_t(out.bottom), high->scale);
     if (up_out) {
       TransitionTextureLocked(up_out, plume::RenderTextureLayout::SHADER_READ);
       g_bound.framebuffer = nullptr;  // the upscale set its own: BindTargets below binds 'high' again
@@ -1965,7 +1995,7 @@ bool UiUpscaleSurfaceLocked(HostSurface *low, HostSurface *high) {
   cmd->setGraphicsDescriptorSet(s.sampler_set.get(), 1);
   UtilityPush push{};
   push.scale[0] = push.scale[1] = 1.0f;
-  push.texture_index = aa->slot;
+  push.texture_index = scene_slot;
   push.sampler_index = kLinearClampSamplerSlot;
   push.param0 = float(host.right);
   push.param1 = float(host.bottom);
@@ -1986,8 +2016,7 @@ bool UiUpscaleSurfaceLocked(HostSurface *low, HostSurface *high) {
   } else if (bicubic) {
     cmd->setGraphicsPushConstants(0, &push, 0, sizeof(push));
   } else {
-    const EasuPush easu{push, MakeEasuConstants(aa->alloc_width, aa->alloc_height,
-                                              uint32_t(host.right), uint32_t(host.bottom))};
+    const EasuPush easu{push, MakeEasuConstants(low_w, low_h, uint32_t(host.right), uint32_t(host.bottom))};
     cmd->setGraphicsPushConstants(0, &easu, 0, sizeof(easu));
   }
   cmd->drawInstanced(3, 1, 0, 0);
@@ -2001,8 +2030,8 @@ bool UiUpscaleSurfaceLocked(HostSurface *low, HostSurface *high) {
   g_bound.viewport_set = false;
   static uint32_t logged = 0;
   if (logged++ < 4)
-    RGPU_INFO("[me2-ui] tonemap at {}x{}, FXAA + {} -> {}x{} for the HUD (me2_renut_ui_tonemap_low)", low_w, low_h,
-              up_out ? fmt::format("{} + RCAS ({} stops)", kModeNames[mode], sharpness) : std::string(kModeNames[mode]),
+    RGPU_INFO("[me2-ui] tonemap at {}x{}, {}{} -> {}x{} for the HUD (me2_renut_ui_tonemap_low)", low_w, low_h,
+              fxaa ? "FXAA + " : "", up_out ? fmt::format("{} + RCAS ({} stops)", kModeNames[mode], sharpness) : std::string(kModeNames[mode]),
               host.right, host.bottom);
   return true;
 }
@@ -5364,8 +5393,93 @@ struct TexturesReuse {
   u32 samplers[32] = {};
 };
 TexturesReuse g_treuse;
+// ME1-NX (2026-12-31, me2nx_renut_masked_early_z, render/masked_depth.h): what a draw is to the set of the depth pass's
+// cut-out draws. kDepthPass: a depth-only draw with a pixel shader (the cut); kColour: a colour draw with the same depth
+// state, which goes without its depth write when the set has the same triangles.
+enum class MaskedDraw : u8 { kNone, kDepthPass, kColour };
+MaskedDepthSet g_masked_depth;
+struct MaskedDepthCounts {
+  uint64_t frame = 0, frames = 0, depth_pass = 0, quiet = 0, quiet_indices = 0, others = 0;
+};
+MaskedDepthCounts g_masked_counts;
+
+bool MaskedEarlyZOn() {
+  static const bool on = REXCVAR_GET(me2nx_renut_masked_early_z) && banjo::renut_gpu::EarlyZOn();
+  return on;
+}
+
+// 'dc' is the game's depth control (the key's may be without the write already): test and write on, "at least as near"
+// (reversed depth: greater or equal), no stencil.
+MaskedDraw MaskedDrawOf(const PipelineKey &key, u32 dc) {
+  if ((dc & 0x77) != 0x66 || !key.pixel_shader || key.alpha_to_coverage || key.depth_bias || key.depth_bias_slope ||
+      (key.reserved & kKeyDynamicBias) || key.per_instance_streams)
+    return MaskedDraw::kNone;
+  const u32 used = key.color_count ? key.color_mask & ((1u << (4 * key.color_count)) - 1u) : 0u;
+  return used ? MaskedDraw::kColour : MaskedDraw::kDepthPass;
+}
+
+uint64_t MaskedMatrix(const FloatConstants &vs) {
+  const u8 *const rows[4] = {vs.Register(1), vs.Register(2), vs.Register(3), vs.Register(4)};
+  return MaskedDepthMatrix(rows);
+}
+
+// 0: not a draw of an object from the game's own index and vertex buffers.
+uint64_t MaskedSignature(const GuestDevice &device, const DrawCall &call, uint64_t matrix, const HostSurface *depth) {
+  if (!matrix || !depth || !call.indexed || call.up_indices || call.up_vertices || call.tessellation)
+    return 0;
+  const auto *ib = GuestPtr<const d3d::IndexBuffer>(device.U32(d3d::kDeviceOffsetIndexBuffer));
+  if (!ib)
+    return 0;
+  const u32 fetch = d3d::kFirstVertexFetchIndex + d3d::StreamFetchIndex(0);
+  MaskedDepthDraw d;
+  d.matrix = matrix;
+  d.indices = u32(ib->Address);
+  d.start_index = call.start_index;
+  d.count = call.count;
+  d.primitive = call.primitive;
+  d.base_vertex = call.base_vertex;
+  d.vertices[0] = device.VertexFetchWord(fetch, 0);
+  d.vertices[1] = device.VertexFetchWord(fetch, 1);
+  d.target = uint64_t(reinterpret_cast<uintptr_t>(depth)) ^ depth->generation << 48;
+  d.clears = depth->depth_resets;
+  return MaskedDepthSignature(d);
+}
+
+// Before a draw asks the set: a new frame starts an empty one. Every 300 frames the counts go to the log.
+void MaskedFrameLocked() {
+  const uint64_t frame = TextureFrameLocked();
+  g_masked_depth.Frame(frame);
+  MaskedDepthCounts &c = g_masked_counts;
+  if (c.frame == frame)
+    return;
+  c.frame = frame;
+  if (++c.frames < 300)
+    return;
+  if (c.depth_pass)
+    RGPU_INFO("[masked-depth] a frame: {:.1f} cut-out draws in the depth pass, {:.1f} of them drawn in colour with the "
+              "depth tested first ({:.1f} k indices), {:.1f} other colour draws that write depth",
+              double(c.depth_pass) / c.frames, double(c.quiet) / c.frames, double(c.quiet_indices) / c.frames / 1000.0,
+              double(c.others) / c.frames);
+  c = {};
+  c.frame = frame;
+}
+
+// The draw goes out.
+void MaskedDrawn(MaskedDraw kind, uint64_t signature, bool quiet, u32 count) {
+  if (kind == MaskedDraw::kDepthPass) {
+    g_masked_depth.Add(signature);
+    ++g_masked_counts.depth_pass;
+  } else if (quiet) {
+    ++g_masked_counts.quiet;
+    g_masked_counts.quiet_indices += count;
+  } else {
+    ++g_masked_counts.others;
+  }
+}
+
 struct KeyReuse {
   uint64_t seq = 0;
+  u32 depth_control = 0;  // the game's (key.depth_control may be without the write: me2nx_renut_masked_early_z)
   const ShaderCacheEntry *vs_entry = nullptr, *ps_entry = nullptr;
   uint64_t layout_hash = 0, surface_epoch = 0;
   u32 primitive = 0, alpha_test_func = 0, color_count = 0;
@@ -5444,6 +5558,8 @@ struct DrawFastPathState {
   SharedConstants sc{};
   u32 profile_label = 0, color_writes = 0;
   bool depth_writes = false, stencil_used = false, depth_only = false;
+  MaskedDraw masked = MaskedDraw::kNone;  // me2nx_renut_masked_early_z
+  bool masked_quiet = false;              // drawn without its depth write
   u8 head_bytes[kFastHeadCount] = {};
   u8 decl_bytes[kFastDeclCount] = {};
   u8 tail_bytes[kFastTailCount] = {};
@@ -5511,6 +5627,9 @@ struct RepeatDraw {
   Targets targets;
   u32 color_writes = 0;  // the targets' indices the draw writes
   bool depth_writes = false, stencil_used = false, depth_only = false;
+  MaskedDraw masked = MaskedDraw::kNone;  // me2nx_renut_masked_early_z
+  bool masked_quiet = false;              // drawn without its depth write
+  uint64_t masked_matrix = 0;
 };
 RepeatDraw g_repeat;
 
@@ -5534,6 +5653,14 @@ bool RepeatDrawLocked(VideoState &s, const u8 *device_state, const DrawCall &cal
   Geometry geometry;
   if (!PrepareGeometry(device, call, geometry) || geometry.per_instance || geometry.first_vertex != r.first_vertex)
     return false;  // (the full draw prepares it again)
+  uint64_t masked_signature = 0;
+  if (r.masked != MaskedDraw::kNone) {
+    // No constant changed: the object's matrix is the last draw's.
+    MaskedFrameLocked();
+    masked_signature = MaskedSignature(device, call, r.masked_matrix, r.targets.depth);
+    if (r.masked == MaskedDraw::kColour && g_masked_depth.Has(masked_signature) != r.masked_quiet)
+      return false;  // the other pipeline
+  }
   const GpuStreams gpu_streams;  // none: no exports pending
   if (!BindStreams(device, call, *r.vs, r.shader_strides, r.declaration->layout, r.declaration->layout_hash, geometry,
                    gpu_streams))
@@ -5542,7 +5669,7 @@ bool RepeatDrawLocked(VideoState &s, const u8 *device_state, const DrawCall &cal
   r.seq = chain.seq;
   if (gpu_profile::Timed()) {
     gpu_profile::Mark(s, r.profile_label);  // me2-nx-deko (2026-11-06): no-op unless another kind came between
-    gpu_profile::CountDraw(s, r.profile_label);
+    gpu_profile::CountDraw(s, r.profile_label, geometry.indexed ? geometry.index_count : geometry.vertex_count);
   }
   for (u32 i = 0; i < r.targets.color_count; ++i)
     if (r.color_writes & (1u << i))
@@ -5557,6 +5684,8 @@ bool RepeatDrawLocked(VideoState &s, const u8 *device_state, const DrawCall &cal
   if (r.depth_only)
     banjo::renut_gpu::CountDepthOnly();
   banjo::renut_gpu::CountSharedConstants(true);
+  if (r.masked != MaskedDraw::kNone)
+    MaskedDrawn(r.masked, masked_signature, r.masked_quiet, call.count);
   Video::NoteDrawLocked();
   plume::RenderCommandList *cmd = s.command_list;
   if (geometry.indexed)
@@ -5630,6 +5759,14 @@ bool FastPathDrawLocked(VideoState &s, const GuestDevice &device, const u8 *devi
   plume::RenderCommandList *cmd = s.command_list;
   const FloatConstants vs_constants = DrawFloatConstants(device_state, replay, false);
   const FloatConstants ps_constants = DrawFloatConstants(device_state, replay, true);
+  uint64_t masked_signature = 0;
+  if (f.masked != MaskedDraw::kNone) {
+    MaskedFrameLocked();
+    if (f.masked == MaskedDraw::kDepthPass || !g_masked_depth.Empty())
+      masked_signature = MaskedSignature(device, call, MaskedMatrix(vs_constants), targets.depth);
+    if (f.masked == MaskedDraw::kColour && g_masked_depth.Has(masked_signature) != f.masked_quiet)
+      return false;  // the other pipeline: the full path
+  }
   const bool vs_dirty = !replay || !replay->vs_dirty || *replay->vs_dirty != 0;
   const bool ps_dirty = !replay || !replay->ps_dirty || *replay->ps_dirty != 0;
   if (vs_dirty)
@@ -5658,7 +5795,7 @@ bool FastPathDrawLocked(VideoState &s, const GuestDevice &device, const u8 *devi
     return false;
   if (gpu_profile::Timed()) {
     gpu_profile::Mark(s, f.profile_label);
-    gpu_profile::CountDraw(s, f.profile_label);
+    gpu_profile::CountDraw(s, f.profile_label, geometry.indexed ? geometry.index_count : geometry.vertex_count);
   }
   for (u32 i = 0; i < targets.color_count; ++i)
     if (f.color_writes & (1u << i))
@@ -5672,6 +5809,8 @@ bool FastPathDrawLocked(VideoState &s, const GuestDevice &device, const u8 *devi
   if (f.depth_only)
     banjo::renut_gpu::CountDepthOnly();
   UiNoteDrawLocked(targets.color_count ? targets.colors[0] : nullptr, f.ps_hash);
+  if (f.masked != MaskedDraw::kNone)
+    MaskedDrawn(f.masked, masked_signature, f.masked_quiet, call.count);
   Video::NoteDrawLocked();
   if (geometry.indexed)
     SetIndexBuffer(cmd, geometry.index_view);
@@ -5950,6 +6089,10 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
         return true;
     }
   }
+
+  // ME1-NX (2026-12-31, me2nx_renut_scene_keep): the scene put back into EDRAM, where it still is.
+  if (g_scene_kept && ps && SceneKeepRestoreLocked(device, targets, *ps))
+    return true;
 
   // banjo-nx (banjo_gpu_depth_only): before anything of the pixel shader is set up.
   bool depth_only_draw = false;  // ME2 (me2_renut_repeat_draws)
@@ -6323,12 +6466,15 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
     reused = reuse.colors[i] == targets.colors[i];
   PipelineKey key;
   DynamicBias bias;
+  u32 game_depth_control;  // ME1-NX: the key's may lose the depth write below
   if (reused) {
     key = reuse.key;
     bias = reuse.bias;
+    game_depth_control = reuse.depth_control;
     if (reuse_verify) {
       const PipelineKey made = MakeKey(device, vs, ps, declaration, targets, call.primitive, geometry.per_instance,
                                        sc.booleans, sc.alpha_test_func);
+      key.depth_control = game_depth_control;
       if (std::memcmp(&made, &key, sizeof(key)) != 0) {
         static uint32_t logged = 0;
         if (logged++ < 8)
@@ -6342,6 +6488,7 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
     key = MakeKey(device, vs, ps, declaration, targets, call.primitive, geometry.per_instance, sc.booleans,
                   sc.alpha_test_func);
     bias = g_key_bias;
+    game_depth_control = key.depth_control;
   }
   // DAO-NX (2026-12-29, round 31, me2nx_deko3d_exp_spec): no exponent adjust in the texture words of the draw's fetches
   // (FillTextures, bits 20-25): kKeyNoExpAdjust, the pixel shader's constant 913 (pass expspec drops each fetch's
@@ -6360,8 +6507,34 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
       reused = false;
     }
   }
+  // ME1-NX (2026-12-31, me2nx_renut_masked_early_z): a cut-out material's colour draw whose triangles the depth pass has
+  // drawn goes without the depth write (the depth is there), so its depth test comes before its shader (constant 909).
+  MaskedDraw masked = MaskedDraw::kNone;
+  uint64_t masked_matrix = 0, masked_signature = 0;
+  bool masked_quiet = false;
+  if (targets.depth && MaskedEarlyZOn()) {
+    masked = MaskedDrawOf(key, game_depth_control);
+    if (masked != MaskedDraw::kNone) {
+      MaskedFrameLocked();
+      if (masked == MaskedDraw::kDepthPass || !g_masked_depth.Empty()) {
+        masked_matrix = MaskedMatrix(vs_constants);
+        masked_signature = MaskedSignature(device, call, masked_matrix, targets.depth);
+      }
+      masked_quiet = masked == MaskedDraw::kColour && g_masked_depth.Has(masked_signature);
+    } else if ((game_depth_control & 0x76) == 0x76 && !key.pixel_shader) {
+      // Depth written whatever was there, a clear drawn as a rectangle: what the depth pass left is gone. (The same
+      // with a pixel shader is the game putting back the scene's depth it resolved: the depth pass's is still there.)
+      ++targets.depth->depth_resets;
+    }
+    const u32 want = masked_quiet ? game_depth_control & ~4u : game_depth_control;
+    if (key.depth_control != want) {
+      key.depth_control = want;
+      reused = false;
+    }
+  }
   if (reuse_on) {
     reuse.bias = bias;
+    reuse.depth_control = game_depth_control;
     reuse.seq = hint.seq;
     reuse.vs_entry = vs->entry;
     reuse.ps_entry = ps_entry;
@@ -6560,7 +6733,7 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
     // it (me2_renut_gpu_profile_quads).
     const uint32_t label = DrawProfileLabel(call, targets, ps, key);
     gpu_profile::Mark(s, label);
-    gpu_profile::CountDraw(s, label);
+    gpu_profile::CountDraw(s, label, geometry.indexed ? geometry.index_count : geometry.vertex_count);
   }
   // sa2-nx (2026-10-20, sa2_renut_lean_diagnostics): the draw log's check once, not a call per draw.
   static const bool draw_log = !REXCVAR_GET(sa2_renut_lean_diagnostics) ||
@@ -6663,7 +6836,13 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
     r.depth_writes = ((dc & 2) && (dc & 4)) || ((dc & 1) && ((key.stencil_ref_mask >> 16) & 0xFF) != 0);
     r.stencil_used = (dc & 1) != 0;
     r.depth_only = depth_only_draw;
+    // A colour draw that asked an empty set has no matrix here: its repeats ask with it, and get the same no.
+    r.masked = masked;
+    r.masked_quiet = masked_quiet;
+    r.masked_matrix = masked_matrix;
   }
+  if (masked != MaskedDraw::kNone)
+    MaskedDrawn(masked, masked_signature, masked_quiet, call.count);
   Video::NoteDrawLocked();  // banjo-nx (2026-10-19, banjo_deko3d_kick_submit): the open list's draws
   if (geometry.indexed)
     SetIndexBuffer(cmd, geometry.index_view);
@@ -6721,6 +6900,8 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
     f.depth_writes = ((dc & 2) && (dc & 4)) || ((dc & 1) && ((key.stencil_ref_mask >> 16) & 0xFF) != 0);
     f.stencil_used = (dc & 1) != 0;
     f.depth_only = depth_only_draw;
+    f.masked = masked;
+    f.masked_quiet = masked_quiet;
     std::memcpy(f.head_bytes, device_state + kFastHeadFirst, kFastHeadCount);
     std::memcpy(f.decl_bytes, device_state + kFastDeclFirst, kFastDeclCount);
     std::memcpy(f.tail_bytes, device_state + kFastTailFirst, kFastTailCount);
@@ -7010,6 +7191,8 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
                         (!zc || (d->clear_depth_known && std::memcmp(&d->clear_depth, &depth, sizeof(depth)) == 0)) &&
                         (!sc || (d->clear_stencil_known && d->clear_stencil == (stencil & 0xFF)));
     ++d->writes;  // banjo-nx (banjo_renut_resolve_skip)
+    if (zc)
+      ++d->depth_resets;  // ME1-NX (me2nx_renut_masked_early_z)
     if (repeat)
       CountRepeatedClear();
     else
@@ -7036,6 +7219,13 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
   static const uint32_t kAliasLabel = gpu_profile::Label("clears: other-format views of the EDRAM");
   const ProfileHold alias_hold(kAliasLabel);
   for (HostSurface *alias : aliases) {
+    if (alias->keeps && whole(alias) && SceneKeepHoldClearLocked(alias, color)) {  // ME1-NX (me2nx_renut_scene_keep)
+      ++alias->writes;
+      alias->write_seq = clear_seq;
+      NoteWriteSeq(alias);
+      alias->clear_known = false;
+      continue;
+    }
     Targets a;
     a.colors[a.color_count++] = alias;
     a.width = alias->width;
@@ -7904,6 +8094,298 @@ void HandOverMaterialiseLocked(HostTexture &d) {
     MaterialiseLocked(d, false);
 }
 
+// ---------------------------------------------------------------------------
+// The scene kept across a shadowed light (ME1-NX, 2026-12-31, me2nx_renut_scene_keep)
+// ---------------------------------------------------------------------------
+// There is no EDRAM left for a light's shadows next to the scene, so UE3 puts the scene away for them (SaveSceneColorRaw,
+// RestoreSceneColorRaw), for every light with shadows:
+//   1. the scene, drawn as 2_10_10_10_FLOAT, is resolved through a 2_10_10_10 view: its bits, into a texture;
+//   2. the EDRAM is cleared to white through an 8888 view, the shadows are drawn into that and resolved;
+//   3. the texture is drawn back through the 2_10_10_10 view, and the light is added to the scene.
+// Here every view has a target of its own, so that came to five passes over the whole picture a light (encode the float
+// target into the 2_10_10_10 one, copy it into the texture, draw it back, decode it into the float target, clear), to end
+// up with what the float target had held all along: 7 to 9 ms of the GPU's time a frame where the Citadel has four such
+// lights in view (run 25).
+//
+// So 1 leaves the scene where it is: nothing is drawn, the texture is marked as having its content in the scene's target
+// ('kept'). 2's clear is not done to that target but remembered. 3 is recognised (its pixel shader, its texture, its
+// target) and left out: the target's picture is the EDRAM's content again. Whatever else happens first is made right
+// before it does: when the target is drawn to, cleared or read with the clear still owed, or the texture is read, the
+// texture gets its copy (one encode) and the target its clear.
+//
+// After 3 the light changes the target, and the texture's content is gone for good. The game never reads it again without
+// saving first; should it do so all the same, that is logged and the whole of this ends for the session.
+//
+// The one difference: the scene is not rounded to 7e3 and a 2-bit alpha once a light, as it is not between other draws.
+namespace {
+
+struct SceneKeep {
+  HostSurface *scene = nullptr;    // the 2_10_10_10_FLOAT target ('keeps')
+  HostTexture *saved = nullptr;    // the texture ('kept')
+  u32 saved_va = 0;                // the header the resolve was given
+  uint64_t generation = 0;         // of the target, at the save
+  bool back = false;               // put back: the target's picture is the EDRAM's
+  bool cleared = false;            // owes a clear to 'color'
+  float color[4] = {};
+};
+SceneKeep g_keep;
+bool g_scene_keep_off = false;  // for the session
+struct SceneKeepStats {
+  uint64_t saved = 0, back = 0, drawn = 0, lost = 0;
+} g_keep_stats;
+
+// UE3's one-texture copy, which draws the scene back.
+constexpr uint64_t kSceneRestorePs = 0xBBC49F69C4BB0F12ull;
+
+u32 EdramFormat(const HostSurface &s) { return (s.color_info >> 16) & 0xF; }
+
+SceneKeep TakeKeep() {
+  const SceneKeep k = g_keep;
+  g_keep = {};
+  g_scene_kept = false;
+  if (k.scene)
+    k.scene->keeps = false;
+  if (k.saved)
+    k.saved->kept = false;
+  return k;
+}
+
+// The save's resolve after all: the scene's 7e3 bits into the texture (resolve_copy_ps, as SyncEdramAliasLocked).
+bool EncodeSceneLocked(HostSurface *scene, HostTexture &d) {
+  auto &s = State();
+  if (!s.resolve_copy_ps || !d.texture || !Video::EnsureCommandListLocked())
+    return false;
+  const uint32_t slot = SurfaceSampleSlotLocked(scene);
+  if (slot == kInvalidDescriptor)
+    return false;
+  auto &pipeline = s.resolve_copy_pipelines[uint32_t(d.host_format)];
+  if (!pipeline) {
+    plume::RenderGraphicsPipelineDesc desc;
+    desc.pipelineLayout = s.utility_layout.get();
+    desc.vertexShader = s.present_vs.get();
+    desc.pixelShader = s.resolve_copy_ps.get();
+    desc.primitiveTopology = plume::RenderPrimitiveTopology::TRIANGLE_LIST;
+    desc.cullMode = plume::RenderCullMode::NONE;
+    desc.renderTargetCount = 1;
+    desc.renderTargetFormat[0] = d.host_format;
+    desc.renderTargetBlend[0] = plume::RenderBlendDesc::Copy();
+    desc.depthTargetFormat = plume::RenderFormat::UNKNOWN;
+    pipeline = s.device->createGraphicsPipeline(desc);
+    if (!pipeline)
+      return false;
+    pipeline->setName("renut resolve copy");
+  }
+  if (!d.copy_framebuffer) {
+    const plume::RenderTexture *targets[] = {d.texture.get()};
+    d.copy_framebuffer = s.device->createFramebuffer(plume::RenderFramebufferDesc(targets, 1));
+    if (!d.copy_framebuffer)
+      return false;
+  }
+  static const uint32_t kProfileLabel = gpu_profile::Label("scene keep: copied after all");
+  gpu_profile::Mark(s, kProfileLabel);
+  TransitionSurfaceLocked(scene, plume::RenderTextureLayout::SHADER_READ);
+  TransitionTextureLocked(&d, plume::RenderTextureLayout::COLOR_WRITE);
+  plume::RenderCommandList *cmd = s.command_list;
+  cmd->setFramebuffer(d.copy_framebuffer.get());
+  cmd->setViewports(plume::RenderViewport(0.0f, 0.0f, float(d.alloc_width), float(d.alloc_height)));
+  cmd->setScissors(plume::RenderRect(0, 0, int32_t(d.alloc_width), int32_t(d.alloc_height)));
+  cmd->setGraphicsPipelineLayout(s.utility_layout.get());
+  cmd->setPipeline(pipeline.get());
+  cmd->setGraphicsDescriptorSet(s.texture_set.get(), 0);
+  cmd->setGraphicsDescriptorSet(s.sampler_set.get(), 1);
+  UtilityPush push{};
+  push.scale[0] = push.scale[1] = 1.0f;
+  push.texture_index = slot;
+  push.sampler_index = kPointClampSamplerSlot;
+  push.param1 = 2.0f;  // encode
+  cmd->setGraphicsPushConstants(0, &push, 0, sizeof(push));
+  cmd->drawInstanced(3, 1, 0, 0);
+  TransitionTextureLocked(&d, plume::RenderTextureLayout::SHADER_READ);
+  // The draw path binds its own layout, pipeline, targets and viewport again.
+  g_bound.framebuffer = nullptr;
+  g_bound.pipeline = nullptr;
+  g_bound.layout = false;
+  g_bound.viewport_set = false;
+  return true;
+}
+
+// Everything left out is done. 'write': because the target is written, so a scene put back needs no copy any more.
+void SceneKeepFlushLocked(bool write) {
+  const SceneKeep k = TakeKeep();
+  if (!k.scene)
+    return;
+  const bool same = k.scene->texture && k.scene->generation == k.generation;
+  if (k.saved && !(k.back && write)) {
+    if (same && EncodeSceneLocked(k.scene, *k.saved))
+      ++g_keep_stats.drawn;
+    else
+      k.saved->kept_lost = true;
+  } else if (k.saved) {
+    k.saved->kept_lost = true;
+  }
+  if (k.cleared && !k.back && same) {
+    Targets t;
+    t.colors[t.color_count++] = k.scene;
+    t.width = k.scene->width;
+    t.height = k.scene->height;
+    t.scale = k.scene->scale;
+    if (BindTargets(t)) {
+      const plume::RenderRect host =
+          ScaleRect(plume::RenderRect(0, 0, int32_t(k.scene->width), int32_t(k.scene->height)), k.scene->scale);
+      State().command_list->clearColor(0, plume::RenderColor(k.color[0], k.color[1], k.color[2], k.color[3]), &host, 1);
+    }
+  }
+}
+
+void SceneKeepReportLocked() {
+  static auto last = std::chrono::steady_clock::now();
+  static uint64_t last_frame = TextureFrameLocked();
+  const auto now = std::chrono::steady_clock::now();
+  if (now - last < std::chrono::seconds(10))
+    return;
+  const double frames = double(std::max<uint64_t>(1, TextureFrameLocked() - last_frame));
+  last = now;
+  last_frame = TextureFrameLocked();
+  const SceneKeepStats k = std::exchange(g_keep_stats, {});
+  RGPU_INFO("[scene-keep] {:.1f} saves of the scene a frame left out, {:.1f} put back without a copy; {} copied after all, "
+            "{} read when it was gone",
+            double(k.saved) / frames, double(k.back) / frames, k.drawn, k.lost);
+}
+
+// 1: whether this resolve is the scene put away, and was left out.
+bool SceneKeepSaveLocked(HostSurface *surface, u32 flags, const ClearRect *rect, u32 dest_va,
+                         const d3d::TextureFetchConstant *dest_format, i32 dest_x, i32 dest_y, u32 dest_level,
+                         u32 dest_slice) {
+  static const bool on = REXCVAR_GET(me2nx_renut_scene_keep) && REXCVAR_GET(me2_renut_edram_7e3_alias) &&
+                         !REXCVAR_GET(me2_renut_color_handover);
+  if (!on || g_scene_keep_off || flags || !dest_va || dest_x || dest_y || dest_level || dest_slice || surface->depth ||
+      EdramFormat(*surface) != 2 || surface->samples != plume::RenderSampleCount::COUNT_1 ||
+      banjo::renut_gpu::ResolveTraceOn())
+    return false;
+  if (rect && (rect->x1 > 0 || rect->y1 > 0 || rect->x2 < int32_t(surface->width) || rect->y2 < int32_t(surface->height)))
+    return false;
+  HostSurface *scene = NewerAliasLocked(surface);
+  // Put back and saved again with nothing drawn between: the 2_10_10_10 view is still the older one.
+  if (!scene || EdramFormat(*scene) != 3 || scene->samples != plume::RenderSampleCount::COUNT_1 || !scene->texture ||
+      scene->width != surface->width || scene->height != surface->height || scene->scale.code != surface->scale.code)
+    return false;
+  HostTexture *dest = GetResolveTextureLocked(dest_va, surface->format, surface->scale, dest_format);
+  if (!dest || dest->width != surface->width || dest->height != surface->height || !(dest->scale == surface->scale) ||
+      dest->alloc_width != surface->scale.Size(surface->width) ||
+      dest->alloc_height != surface->scale.Size(surface->height) || dest->host_format != surface->format ||
+      dest->dimension != TextureDimension::Tex2D || dest->stacked || dest->extra_levels || dest->mip_levels != 1 ||
+      dest->words || !dest->render_target || !dest->texture)
+    return false;
+  if (g_keep.scene == scene && g_keep.saved == dest && (g_keep.back || !g_keep.cleared))
+    TakeKeep();
+  else
+    SceneKeepFlushLocked(false);
+  g_keep.scene = scene;
+  g_keep.saved = dest;
+  g_keep.saved_va = dest_va;
+  g_keep.generation = scene->generation;
+  g_scene_kept = true;
+  scene->keeps = true;
+  dest->kept = true;
+  dest->kept_lost = false;
+  dest->resolve_signature = 0;     // nothing was resolved into it
+  g_bound.framebuffer = nullptr;   // the next draw binds its targets, and so asks, even when they are the last draw's
+  ++g_keep_stats.saved;
+  SceneKeepReportLocked();
+  return true;
+}
+
+// 2: the EDRAM is cleared through another view.
+bool SceneKeepHoldClearLocked(HostSurface *surface, const float color[4]) {
+  if (surface != g_keep.scene || g_keep.back)
+    return false;
+  g_keep.cleared = true;
+  std::memcpy(g_keep.color, color, sizeof(g_keep.color));
+  return true;
+}
+
+// 3: whether this draw puts the scene back; then the EDRAM's content is the scene target's again.
+bool SceneKeepRestoreLocked(const GuestDevice &device, const Targets &t, const ShaderRecord &ps) {
+  if (ps.hash != kSceneRestorePs || !g_keep.scene || !g_keep.saved || t.color_count != 1)
+    return false;
+  HostSurface *const scene = g_keep.scene, *const target = t.colors[0];
+  if (target == scene || EdramFormat(*target) != 2 || target->width != scene->width || target->height != scene->height ||
+      target->scale.code != scene->scale.code)
+    return false;
+  const u32 mask = ps.entry ? ps.entry->textureFetchMask : 0;
+  const d3d::Device &dev = device.dev();
+  const bool texture = std::popcount(mask) == 1 &&
+                       device.U32(d3d::kDeviceOffsetTextures + u32(std::countr_zero(mask)) * 4) == g_keep.saved_va;
+  const u32 blend = dev.m_ControlPacket.BlendControl0, depth = dev.m_ControlPacket.DepthControl,
+            alpha = dev.m_ControlPacket.ColorControl, write = dev.m_ValuesPacket.ColorMask;
+  static std::vector<HostSurface *> found;
+  ColorAliasesLocked(scene, found);
+  if (!texture || blend != 0x00010001u || (depth & 3) || (alpha & 0x18) || (write & 0xF) != 0xF ||
+      std::find(found.begin(), found.end(), target) == found.end()) {
+    static uint32_t logged = 0;
+    if (logged++ < 8)
+      RGPU_WARN("[scene-keep] a copy into the scene's EDRAM that is not the scene put back: its texture {}, blend {:08X}, "
+                "depth control {:08X}, colour control {:08X}, mask {:X}",
+                texture ? "is" : "is not", blend, depth, alpha, write);
+    return false;
+  }
+  g_keep.back = true;
+  g_keep.cleared = false;
+  g_scene_kept = false;
+  ++scene->writes;
+  scene->write_seq = ++g_edram_write_seq;
+  NoteWriteSeq(scene);
+  ++g_keep_stats.back;
+  return true;
+}
+
+}  // namespace
+
+void SceneKeepTouchedLocked(HostSurface *surface, plume::RenderTextureLayout layout) {
+  if (surface != g_keep.scene) {
+    surface->keeps = false;
+    return;
+  }
+  const bool write = layout == plume::RenderTextureLayout::COLOR_WRITE ||
+                     layout == plume::RenderTextureLayout::COPY_DEST ||
+                     layout == plume::RenderTextureLayout::RESOLVE_DEST;
+  if (write || (g_keep.cleared && !g_keep.back))
+    SceneKeepFlushLocked(write);
+}
+
+void SceneKeepBeforeRetireLocked(HostSurface *surface) {
+  surface->keeps = false;
+  if (surface != g_keep.scene)
+    return;
+  g_keep.cleared = false;  // it goes
+  SceneKeepFlushLocked(false);
+}
+
+void SceneKeepReadLocked(HostTexture &t, plume::RenderTextureLayout layout) {
+  if (t.kept) {
+    if (g_keep.saved == &t)
+      SceneKeepFlushLocked(false);
+    t.kept = false;
+    return;
+  }
+  if (layout != plume::RenderTextureLayout::SHADER_READ)
+    return;
+  t.kept_lost = false;
+  g_scene_keep_off = true;
+  ++g_keep_stats.lost;
+  RGPU_WARN("[scene-keep] frame {}: texture {:08X} is read after its scene went on: from now on every save is drawn",
+            TextureFrameLocked(), t.guest_va);
+}
+
+void SceneKeepForgetLocked(HostTexture &t) {
+  t.kept = false;
+  if (g_keep.saved != &t)
+    return;
+  g_keep.saved = nullptr;
+  if (g_keep.back || !g_keep.cleared)
+    TakeKeep();
+}
+
 // banjo-nx (2026-10-19, banjo_renut_resolve_skip): what a resolve wrote into its destination: the source surface (its
 // identity, rebuilds and writes), the rectangle and the place. Never 0.
 static uint64_t ResolveSignature(const HostSurface *surface, const ClearRect &src, i32 dest_x, i32 dest_y,
@@ -8108,6 +8590,10 @@ void ResolveStateLocked(const u8 *device_state, u32 flags, const ClearRect *sour
   const u32 source_va = source == 4 ? device.U32(d3d::kDeviceOffsetDepthStencil)
                                     : device.U32(d3d::kDeviceOffsetRenderTargets + source * 4);
   HostSurface *surface = GetHostSurfaceLocked(source_va);
+  // ME1-NX (2026-12-31, me2nx_renut_scene_keep): the scene saved before a light's shadows are drawn over it.
+  if (surface && SceneKeepSaveLocked(surface, flags, source_rect, dest_texture_va, dest_format, dest_x, dest_y, dest_level,
+                                     dest_slice))
+    return;
   if (surface && !surface->depth)
     SyncEdramAliasLocked(surface);  // me2-nx-deko: content another format wrote over its EDRAM later
   gpu_profile::Mark(s, kProfileLabel);  // me2-nx-deko (2026-10-28): back from the helpers' own kinds
@@ -8199,6 +8685,9 @@ void ResolveStateLocked(const u8 *device_state, u32 flags, const ClearRect *sour
       }
     } else if (HostTexture *dest = GetResolveTextureLocked(dest_texture_va, surface->format,
                                                            surface->scale, dest_format)) {
+      if (dest->kept)
+        SceneKeepFlushLocked(false);  // ME1-NX (me2nx_renut_scene_keep): the resolve may cover a part of it
+      dest->kept_lost = false;
       ClearRect src;
       // A volume's slices are depth; stacked textures and cubes have layers.
       const bool volume = dest->dimension == TextureDimension::Tex3D && !dest->stacked;

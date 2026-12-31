@@ -66,8 +66,7 @@ REXCVAR_DEFINE_BOOL(input_switch_diagnostic_shortcuts, false, "Input",
 // DAO-NX (2026-12-28, phase 6 diagnostics): L+R+Minus steps g_rex_diag_cycle, a counter a renderer diagnostic reads
 // (Renut's me2nx_diag_raster_cycle); the game does not see Minus while L and R are held.
 REXCVAR_DEFINE_BOOL(input_diag_triggers, false, "Input",
-                    "ME1-NX: a log line each time ZL is let go: how long it was held, and what else was pressed meanwhile")
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+                    "ME1-NX: a log line each time ZL is let go: how long it was held, and what else was pressed meanwhile");
 REXCVAR_DEFINE_BOOL(input_diag_cycle_shortcut, false, "Input",
                     "L+R+Minus steps the diagnostic counter g_rex_diag_cycle (the game does not see that Minus)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
@@ -850,7 +849,7 @@ void SwitchInputDriver::Poll(size_t index) {
   gamepad.left_trigger = (held & table.left_trigger) ? 0xFF : 0;
   gamepad.right_trigger = (held & table.right_trigger) ? 0xFF : 0;
   // ME1-NX (2026-12-31): a player's ZL (aiming) did nothing any more from one moment on. Whether the presses arrived.
-  static const bool tell_triggers = REXCVAR_GET(input_diag_triggers);
+  const bool tell_triggers = REXCVAR_GET(input_diag_triggers);  // the options menu's "Logging" switches it in play
   if (tell_triggers) {
     static std::atomic<uint64_t> since[std::size(g_tables) * 8]{};
     static std::atomic<uint64_t> meanwhile{0};

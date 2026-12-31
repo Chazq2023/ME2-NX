@@ -4,7 +4,10 @@
 // Run 14 (handheld, CPU 1326 MHz) had stretches of up to a second at 18 to 25 fps in the busy fights. The GPU was not
 // late; this thread had ~48 ms of work where the frames around had 20 to 25, and most of the stretches began at a garbage
 // collection and had the SD card busy: an area going, the next one coming.
+#include "me2nx_skeletons.h"
 #include "me2nx_tick.h"
+
+#include "me2nx_logging.h"
 
 #include <string>
 
@@ -96,6 +99,7 @@ void Tell(const State& s, double work) {
     std::fill(r.sum, r.sum + kParts, 0.0);
     r.ticks = r.over = 0;
     r.window = now;
+    if (const std::string skeletons = me2nx::skeletons::Report(); !skeletons.empty()) REXLOG_INFO("[skeletons] {}", skeletons);
   }
 }
 
@@ -105,6 +109,7 @@ void Tell(const State& s, double work) {
 REX_HOOK_RAW(sub_82215080) {
   State& s = g_state;
   std::fill(s.ms, s.ms + kParts, 0.0);
+  ++s.ticks;
   s.deleted = 0;
   s.loading_limit = 0.0;
   s.part = kEngine;
@@ -119,7 +124,7 @@ REX_HOOK_RAW(sub_82215080) {
   const double usual = std::min(work - s.ms[kLoading] - s.ms[kBlocking] - s.ms[kPurge] - s.ms[kGc], kUsualMost);
   s.usual = std::max(usual, s.usual + (usual - s.usual) * 0.1);
   static const bool tell = REXCVAR_GET(me2nx_diag_tick);
-  if (tell) Tell(s, work);
+  if (tell || me2nx::logging::On()) Tell(s, work);
 }
 
 // UBOOL UObject::ProcessAsyncLoading(UBOOL bUseTimeLimit, FLOAT seconds) [sub_8231BAD0]

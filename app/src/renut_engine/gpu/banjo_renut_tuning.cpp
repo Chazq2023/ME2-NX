@@ -1645,6 +1645,11 @@ void BeforeDeviceDestroyed() {
 Latched g_latched;
 std::atomic<bool> g_latched_ready{false};
 
+void SetDiagGpuShaders(bool on) {
+  rex::cvar::SetFlagByName("banjo_renut_diag_gpu_shaders", on ? "true" : "false");  // for a latch still to come
+  g_latched.diag_gpu_shaders.store(on, std::memory_order_relaxed);
+}
+
 void LatchTuning() {
   g_latched.bool_spec = ::renut::gpu::UsesVulkanBindings() && EnhancementActive(EnhancementGroup::kNonCpu, REXCVAR_GET(banjo_gpu_bool_spec));
   g_latched.tess_grid = EnhancementActive(EnhancementGroup::kNonCpu, REXCVAR_GET(banjo_gpu_tess_grid));

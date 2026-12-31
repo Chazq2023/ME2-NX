@@ -205,6 +205,7 @@ bool ReXApp::SetupEnvironment() {
     rex::cvar::LoadConfigString(built_in, "built-in defaults");
   if (std::filesystem::exists(config_path_))
     rex::cvar::LoadConfig(config_path_);
+  OnConfigLoaded();
   // me2-nx-deko: the paths above were taken from the cvars before the config file was read, so a path set only in
   // the .toml (no command line on the Switch) was lost and the game exited with "--game_data_root was not
   // provided". A path from the config wins over the default the application worked out.

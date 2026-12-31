@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The game's own PowerPC code against the native versions (app/me2nx_src/me2nx_native_cpu.cpp), on random data.
 
-  python3 tools/tests/native_cpu/native_test.py [--image out/default_image.bin] [--seconds 15] [--only gc|purge|packer|objects|names|copies]
+  python3 tools/tests/native_cpu/native_test.py [--image out/default_image.bin] [--seconds 15] [--only gc|purge|packer|objects|names|properties|copies|bones]
 
 The game's code comes from the user's own copy (out/default_image.bin, made by the codegen) and runs in ppcrun.py. The
 same start is laid out in two copies of the console's memory; in one the game's function runs, in the other the hook,
@@ -9,7 +9,7 @@ compiled for this computer, whose calls of game functions run in the interpreter
 heap byte for byte, the game's variables, what was returned, and the order in which game functions with an effect outside
 the heap were called.
 """
-import argparse, ctypes, mmap, os, random, subprocess, sys, tempfile, time
+import argparse, ctypes, math, mmap, os, random, struct, subprocess, sys, tempfile, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(HERE, '..', '..')]
 from ppc_mini import Image
@@ -329,6 +329,68 @@ def names_case(rnd, lib):
     return done, count[id(ONE)]
 
 
+def properties_case(rnd, lib):
+    """Classes with parents, components and structures; the list of each asked for again and again, by several objects, into
+    arrays with something in them, and classes that go and leave their place to others."""
+    random.seed(rnd.random())
+    PROPERTY, STRUCTURE, PARENT = HOST + 0x1000, HOST + 0x1010, HOST
+    text = lambda m, a: m.texts[u32(a)] if a else ''
+    def say(m, a, t):   # an FString at `a` whose text is known by its address alone
+        at = 0x50000000 + 16 * len(m.texts); m.texts[at] = t; m.w(a, at); m.w(a + 4, len(t) + 1); m.w(a + 8, len(t) + 1); return a
+    def to_string(g, f, m): m.made += 1; g[3] = say(m, u32(g[3]), 'n%X_%d' % (m.r(u32(g[4])), m.r(u32(g[4]) + 4)))
+    def joined(g, f, m): g[3] = say(m, u32(g[3]), text(m, g[5]) + '.' + text(m, g[6]))
+    def init(g, f, m):
+        t = text(m, g[4]); m.w(u32(g[3]), sum((i + 1) * ord(c) * 7919 for i, c in enumerate(t)) & 0xFFFFFF); m.w(u32(g[3]) + 4, len(t))
+    stubs = {**heap_stubs(), 0x82389790: to_string, 0x82210490: lambda g, f, m: say(m, u32(g[3]), 'none'), 0x822F68F8: joined,
+             0x82389648: init, 0x822105C8: lambda g, f, m: None, PARENT: lambda g, f, m: g.__setitem__(3, m.r(u32(g[3]) + 60)),
+             0x82267B38: lambda g, f, m: g.__setitem__(3, PROPERTY), 0x82267A48: lambda g, f, m: g.__setitem__(3, STRUCTURE)}
+    def layout(m):
+        r = random; w = m.w; m.texts, m.made = {}, 0
+        w(STRUCTURE + 60, PROPERTY); w(PROPERTY + 60, 0)
+        table = m.alloc(400); w(table + 304, PARENT); other = m.alloc(80); w(other + 60, 0)
+        def fill(c, structures, parent):   # a class or a structure, with its properties
+            first = last = 0
+            for _ in range(r.randint(0, 7)):
+                p = m.alloc(140); kind = r.choice((PROPERTY, PROPERTY, STRUCTURE if structures else PROPERTY, other))
+                w(p + 52, kind); w(p + 4, r.choice((r.randint(0, 99), r.randint(0, 99), -1))); w(p + 44, r.randint(1, 0xFFFF)); w(p + 48, r.randint(0, 2))
+                m.store(p + 76, 8, r.getrandbits(33) | (r.random() < 0.6) << 33 | r.getrandbits(8) << 34)
+                if kind == STRUCTURE: w(p + 128, r.choice(structures))
+                if last: w(last + 64, p)
+                else: first = p
+                last = p
+            w(c, table); w(c + 4, r.randint(0, 99999)); w(c + 44, r.randint(1, 0xFFFF)); w(c + 48, 0); w(c + 60, parent); w(c + 76, first)
+        structures = []
+        for _ in range(3): s_ = m.alloc(140); fill(s_, [], r.choice((0, *structures))); structures.append(s_)
+        classes, objects = [], []
+        for _ in range(r.randint(2, 6)):
+            c = m.alloc(400); fill(c, structures, r.choice((0, *classes))); n = r.choice((0, 0, r.randint(1, 3))); d = m.alloc(16 * n + 4)
+            for i in range(n):
+                w(d + 16 * i + 4, r.randint(1, 0xFFFF)); w(d + 16 * i + 8, 0); o = m.alloc(80) if classes and r.random() < 0.8 else 0
+                w(d + 16 * i + 12, o)
+                if o: w(o + 52, r.choice(classes))
+            w(c + 296, d); w(c + 300, n); classes.append(c)
+        for _ in range(8): o = m.alloc(80); w(o + 52, r.choice((*classes, *classes, 0))); objects.append(o)
+        return classes, objects, m.alloc(12), table
+    if rnd.random() < 0.2: lib.forget_properties()
+    classes, objects, out, _ = both(layout)
+    names = 0
+    for step in range(24):
+        if rnd.random() < 0.15:   # another class where one was, told apart by one of the things looked at
+            c = rnd.choice(classes); at, v = rnd.choice(((4, rnd.randint(100000, 200000)), (44, rnd.randint(0x10000, 0x20000)), (60, 0), (76, 0), (300, 0)))
+            for m in (ONE, TWO):
+                m.w(c + at, v)
+                for o in classes:   # those made from it go with it
+                    if o != c: m.w(o + 4, rnd.randint(300000, 400000) if m is ONE else ONE.r(o + 4))
+        had = rnd.choice((0, 0, rnd.randint(1, 5)))
+        for m in (ONE, TWO):
+            d = 0x58000000 + 0x1000 * step; m.w(out, d if had else 0); m.w(out + 4, had); m.w(out + 8, had)
+            for i in range(had): m.store(d + 8 * i, 8, 0x1234567 * (i + 1))
+        compare(lib, 0x8244BD40, (rnd.choice(objects), out), stubs, 'properties', outside=(out, out + 8))
+        n = ONE.r(out + 4); one, two = (m.m[m.r(out):m.r(out) + 8 * n] for m in (ONE, TWO))
+        assert one == two and TWO.r(out + 8) >= n, ('the names', step, one, two); names += n
+    return 24, names, ONE.made, TWO.made
+
+
 def copies_case(rnd, lib):
     random.seed(rnd.random())
     data = random.randbytes(0x3000)
@@ -345,19 +407,89 @@ def copies_case(rnd, lib):
     return 24, copied
 
 
+def bones_case(rnd, lib):
+    """A skeleton, by itself or on another's bones, with controllers on some bones; composed, then made ready for the GPU."""
+    random.seed(rnd.random())
+    CHOSEN, MOVED, ALPHA = HOST, HOST + 16, HOST + 32
+    def number(m, a, v): m.store(a, 4, struct.unpack('>I', struct.pack('>f', v))[0])
+    def layout(m):
+        r = random; w = m.w; place = lambda: r.uniform(-300, 300)
+        def matrices(n):
+            a = m.alloc(64 * n + 64)
+            for i in range(n):
+                for k in range(16): number(m, a + 64 * i + 4 * k, 0.0 if k in (3, 7, 11) else 1.0 if k == 15 else place() if k > 11 else r.uniform(-1, 1))
+            return a
+        def array(at, data, n): w(at, data); w(at + 4, n); w(at + 8, n)
+        n = r.randint(1, 70); mesh = m.alloc(400); bones = m.alloc(68 * n)
+        for i in range(n): w(bones + 68 * i + 56, r.randint(max(0, i - 6), i - 1) if i else 0)
+        array(mesh + 124, bones, n); array(mesh + 172, matrices(n), n - (r.random() < 0.1))
+        used = sorted(r.sample(range(n), r.randint(1, n))); ls = m.alloc(2 * n + 2); model = m.alloc(64); models = m.alloc(8)
+        for i, b in enumerate(used): m.store(ls + 2 * i, 2, b)
+        w(model + 24, ls); w(model + 28, len(used)); lod = r.randint(0, 1); w(models + 4 * lod, model); w(mesh + 160, models)
+        world, level, actors, info = (m.alloc(800) for _ in range(4))
+        w(0x82EAEA94, world); w(world + 84, level); w(level + 60, actors); w(actors, info); number(m, info + 740, 50.0)
+        c = m.alloc(1200); w(c + 640, mesh); number(m, c + 608, r.choice((50.0, 49.5, 49.0, 20.0)))
+        array(c + 684, matrices(n), n); atoms = m.alloc(32 * n); at = m.alloc(16); array(at, atoms, n)
+        for i in range(n):
+            q = [r.gauss(0, 1) for _ in range(4)]; l = math.sqrt(sum(x * x for x in q))
+            for k, x in enumerate([x / l for x in q] + [place(), place(), place(), r.choice((1.0, 1.0, r.uniform(0.3, 2)))]): number(m, atoms + 32 * i + 4 * k, x)
+        need = sorted({0, *r.sample(range(n), r.randint(1, n))}); nd = m.alloc(n + 8)
+        for i, b in enumerate(need): m.store(nd + i, 1, b)
+        required = m.alloc(16); array(required, nd, len(need))
+        if r.random() < 0.5:   # on another's bones
+            other = m.alloc(1200); k = r.randint(1, 80); w(c + 720, other); array(other + 684, matrices(k), k)
+            mp = m.alloc(4 * n); array(c + 724, mp, r.choice((n, n, n, n + 1)))
+            for i in range(n): w(mp + 4 * i, r.choice((-1, r.randint(0, k - 1), r.randint(0, k - 1), r.randint(0, k + 2))))
+        if r.random() < 0.7:   # an animation tree, some bones first, some with a controller
+            tree = m.alloc(400); w(c + 648, tree); w(c + 840, r.random() < 0.1); w(c + 868, r.choice((0, 0x40000000)))
+            if r.random() < 0.5:
+                pr = m.alloc(n + 8)
+                for i in range(n): m.store(pr + i, 1, r.choice((0, 0, 1)))
+                array(tree + 200, HEAP, r.choice((0, 1, 2))); array(tree + 208, pr, r.choice((n, n, n, n // 2)))
+            if r.random() < 0.7:
+                which = m.alloc(n + 8); array(c + 792, which, n)
+                vt = m.alloc(400); w(vt + 288, CHOSEN); w(vt + 292, MOVED); w(vt + 296, ALPHA); w(vt + 320, ALPHA)
+                ctl = [m.alloc(160) for _ in range(3)]; ls2 = m.alloc(16 * 3); array(tree + 232, ls2, 3)
+                for i, x in enumerate(ctl): w(x, vt); number(m, x + 68, r.choice((0.0, 1.0, 1.0))); w(ls2 + 16 * i + 8, x)
+                if r.random() < 0.3: w(ctl[0] + 124, ctl[1])
+                for i in range(n): m.store(which + i, 1, r.choice((255,) * 9 + (0, 1, 2)))
+        return c, at, required, lod
+    c, at, required, lod = both(layout)
+    for m in (ONE, TWO): m.controlled = 0
+    def chosen(g, f, m):   # the bone alone: an array of one number
+        a = m.alloc(4); m.w(a, g[4]); m.w(u32(g[6]), a); m.w(u32(g[6]) + 4, 1); m.w(u32(g[6]) + 8, 1); m.controlled += 1
+    def moved(g, f, m):    # where it is, somewhat turned and moved
+        a = m.alloc(64); s = m.r(u32(g[5]) + 684) + 64 * u32(g[4]); m.m[a:a + 64] = m.m[s:s + 64]
+        m.w(a + 48, m.r(a + 48) ^ 0x00100000); m.w(u32(g[6]), a); m.w(u32(g[6]) + 4, 1); m.w(u32(g[6]) + 8, 1)
+    def alpha(g, f, m): f[1] = [1.0, 0.25, 0.75][(u32(g[3]) >> 5) % 3]
+    def nothing(g, f, m): pass
+    stubs = {**heap_stubs(), CHOSEN: chosen, MOVED: moved, ALPHA: alpha, 0x82262ED8: nothing, 0x822711E8: nothing, 0x82248CC0: nothing,
+             0x82AC4AF0: lambda g, f, m: m.m.__setitem__(slice(u32(g[3]), u32(g[3]) + g[5]), m.m[u32(g[4]):u32(g[4]) + g[5]])}
+    count = (ONE.r(required + 4), ONE.r(ONE.r(ONE.r(ONE.r(c + 640) + 160) + 4 * lod) + 28))
+    scratch = lambda m: None
+    compare(lib, 0x824C2318, (c, at, required), stubs, 'compose', heap=(HEAP, min(ONE.top, HEAP + SIZE)), tidy=scratch)
+    n_controlled = ONE.controlled; assert TWO.controlled == n_controlled
+    for m in (ONE, TWO): m.big = 0x60000000; out = m.alloc(16); m.m[0x60000000:0x60002000] = bytes(0x2000)
+    compare(lib, 0x826545D0, (out, c, lod), stubs, 'for the GPU')
+    assert ONE.m[0x60000000:0x60002000] == TWO.m[0x60000000:0x60002000], 'the matrices for the GPU'
+    return count[0], count[1], n_controlled
+
+
 def main():
     with tempfile.TemporaryDirectory() as t:
         so = os.path.join(t, 'native.dylib')
         sdk = subprocess.run(['xcrun', '--show-sdk-path'], capture_output=True, text=True).stdout.strip() if sys.platform == 'darwin' else ''
         inc = ['-isysroot', sdk, '-isystem', sdk + '/usr/include/c++/v1'] if sdk else []
         subprocess.run(['c++', *inc, '-I', os.path.join(HERE, 'stub'), '-std=c++20', '-O2', '-Wall', '-shared', '-fPIC', '-pthread', '-o', so,
-                        os.path.join(HERE, 'native_test.cpp')], check=True)
+                        os.path.join(HERE, 'native_test.cpp'), os.path.join(HERE, '../../../app/me2nx_src/me2nx_native_bones.cpp')], check=True)
         lib = ctypes.CDLL(so); lib.native.argtypes = [ctypes.c_uint32, ctypes.c_void_p, ctypes.c_void_p]
         for name, case, say in (('gc', gc_case, '{} objects, {} unreachable, {} destroyed; {} passes with helpers'),
                                 ('purge', purge_case, '{} places, {} deleted; {} times gone on with in the next frame'),
                                 ('packer', pack_case, '{} rectangles placed, {} times no room'),
                                 ('objects', objects_case, '{} objects, {} found'), ('names', names_case, '{} lookups, {} names'),
-                                ('copies', copies_case, '{} calls, {} bytes')):
+                                ('properties', properties_case, '{} lists, {} names; {} texts made by the game, {} with the lists kept'),
+                                ('copies', copies_case, '{} calls, {} bytes'),
+                                ('bones', bones_case, '{} bones composed, {} for the GPU, {} by a controller')):
             if A.only not in ('', name): continue
             if name == 'packer':
                 n = ctypes.c_int(0); bad = lib.packer_memory(A.first, 3000, ctypes.byref(n))

@@ -29,7 +29,8 @@ void Mark(VideoState &s, uint32_t label);
 // banjo-nx (package 28b): a label's name, and a draw counted for the label it is drawn under (the report's draws a
 // frame; banjo_renut_diag_gpu_shaders).
 std::string_view Name(uint32_t label);
-void CountDraw(VideoState &s, uint32_t label);
+// ME1-NX (2026-12-31): and its indices (or vertices), to tell a kind that costs pixels from one that costs triangles.
+void CountDraw(VideoState &s, uint32_t label, uint32_t vertices);
 
 // A command list of the frame begins or ends (BeginListTiming,
 // EndListTiming).

@@ -516,6 +516,7 @@ namespace plume {
         std::vector<DkMemBlock> blocks;
         uint32_t width = 0, height = 0;
         bool vsync = true;
+        uint32_t interval = 1;  // ME1-NX (2026-12-31): as last set, with vsync
 
         Deko3DSwapChain(Deko3DCommandQueue *queue, const RenderSwapChainDesc &desc);
         ~Deko3DSwapChain() override;
@@ -747,6 +748,8 @@ namespace plume {
     // (needsResize), which gives the window that size while no buffer is registered (nwindowSetDimensions) and makes
     // the images again. Any thread.
     void Deko3DSetSwapChainSize(uint32_t width, uint32_t height);
+    // ME1-NX (2026-12-31): the refreshes each image stays on the screen at least (1: as before); from the next present on.
+    void Deko3DSetSwapInterval(uint32_t refreshes);
     // banjo-nx (2026-10-19, latency batch 3): a copy of what a command fence's last submit signals, taken on the thread
     // that submits (the fence itself is re-armed by the next submit of its slot), and whether the GPU has signalled it
     // (dkFenceWait with no wait): any thread may test its own copy.

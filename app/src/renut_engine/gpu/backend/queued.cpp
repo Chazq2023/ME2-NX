@@ -161,9 +161,36 @@ namespace {
 // the queue in order.
 enum class SnapshotKind : u8 { Whole, Rebase, Delta };
 
+// ME1-NX (2026-12-31): a capture's device bytes. A std::vector cleared what it was about to be overwritten with, and
+// every delta had room for the whole device (12.4 KB) where it is ~500 bytes: this one only ever grows, uncleared, to
+// what is asked for.
+class StateBytes {
+public:
+  StateBytes() = default;
+  StateBytes(const StateBytes &) = delete;
+  StateBytes &operator=(const StateBytes &) = delete;
+  ~StateBytes() { ::operator delete(bytes_, std::align_val_t(64)); }
+  // Room for 'size' bytes; what was there is gone when it has to grow.
+  u8 *Room(size_t size) {
+    if (size > room_) {
+      ::operator delete(bytes_, std::align_val_t(64));
+      room_ = std::bit_ceil(std::max<size_t>(size, 1024));
+      bytes_ = static_cast<u8 *>(::operator new(room_, std::align_val_t(64)));
+    }
+    return bytes_;
+  }
+  void Assign(const u8 *from, size_t size) { std::memcpy(Room(size), from, size); }
+  const u8 *data() const { return bytes_; }
+
+private:
+  u8 *bytes_ = nullptr;
+  size_t room_ = 0;
+};
+
 // What a queued draw reads besides guest memory the game keeps until a fence.
 struct DrawCapture {
-  std::vector<u8> state;  // the device, kDeviceSnapshotSize bytes (or a delta: SnapshotKind)
+  StateBytes state;  // the device, kDeviceSnapshotSize bytes (or a delta: SnapshotKind)
+  bool whole = false;  // ME1-NX (2026-12-31): from g_whole_pool, the captures with room for a whole device
   std::vector<u8> vertices, indices;
   SnapshotKind snapshot = SnapshotKind::Whole;  // sa2-nx (2026-10-20)
   std::vector<u8> verify;  // sa2-nx: the whole device as well (sa2_renut_snapshot_deltas_verify)
@@ -264,7 +291,11 @@ public:
   }
 
 private:
-  static constexpr size_t kMaxFree = 2048;  // more than a frame's draws in flight
+  // ME1-NX (2026-12-31): as many as the render queue can hold (render_thread.cpp kRingSlots). It was 2048, "more than a
+  // frame's draws": the Citadel's opening scene has over 4,000 draws a frame and a second frame in flight, so the pool
+  // ran dry, and every draw past it was made new and freed again, three allocations and a cleared 12.4 KB each (run 25:
+  // 4 ms of UE3's render thread in the allocator alone, and as much again around it).
+  static constexpr size_t kMaxFree = size_t(1) << 14;
   static constexpr size_t kBatch = 32;      // sa2-nx: captures a thread takes or gives back at once
   std::mutex mutex_;
   std::vector<DrawCapture *> free_;
@@ -272,6 +303,30 @@ private:
   std::vector<DrawCapture *> render_given_;  // sa2-nx: the render thread's
 };
 CapturePool g_capture_pool;
+// ME1-NX (2026-12-31): the captures that hold a whole device (a frame's first draw, clears, resolves: ~30 a frame). Kept
+// apart: a capture keeps its room, and in one pool every one of thousands would sooner or later have 16 KB.
+CapturePool g_whole_pool;
+DrawCapture *TakeWhole() {
+  DrawCapture *capture = g_whole_pool.Take();
+  capture->whole = true;
+  return capture;
+}
+void GiveBack(DrawCapture *capture, bool render_thread = false) {
+  if (capture && capture->whole)
+    g_whole_pool.Give(capture);
+  else
+    g_capture_pool.Give(capture, render_thread);
+}
+// Dunwall (2026-11-12, perf item 2): pooled captures keep their vectors' storage, but assign() sizes it exactly, so a
+// capture reallocated whenever its next draw with vertices of its own was a little bigger (malloc + free under newlib's
+// one lock). Grown in powers of two (at least 1 KB), a capture reallocates a few times in its life.
+void AssignGrown(std::vector<u8> &v, const u8 *from, size_t n) {
+  if (v.capacity() < n) {
+    v.clear();
+    v.reserve(std::bit_ceil(std::max<size_t>(n, 1024)));
+  }
+  v.assign(from, from + n);
+}
 
 // A Begin*Vertices draw waiting for its vertices, per device.
 struct DeferredDraw {
@@ -424,9 +479,6 @@ struct DeltaHeader {
   uint64_t vs, ps;     // the float constant groups that follow (bit 63 - group), the vertex shader's first
   uint64_t raw;        // me2-nx-deko (me2_renut_watch_raw): the chunks were not compared (may equal the device's)
 };
-// The most a delta holds: every chunk and every group.
-constexpr size_t kDeltaMaxBytes = sizeof(DeltaHeader) + d3d::kDeviceSnapshotSize;
-
 // Calls f(first, count) for each run of consecutive groups in an m_Pending mask (bit 63 - group).
 template <typename F>
 void ForEachGroupRun(uint64_t mask, F f) {
@@ -702,7 +754,7 @@ void QueueCapture(DrawCapture *capture) {
               DrawStateLocked(copy->data(), call);
               g_chain_hint = {};
             }
-            g_capture_pool.Give(capture, true);
+            GiveBack(capture, true);
           },
           __builtin_bswap32(depth_va));
       return;
@@ -716,7 +768,7 @@ void QueueCapture(DrawCapture *capture) {
       DrawStateLocked(device, call);
     }
     g_chain_hint = {};  // sa2-nx: only for the draw itself
-    g_capture_pool.Give(capture, true);
+    GiveBack(capture, true);
   });
 }
 
@@ -725,10 +777,10 @@ DrawCapture *Capture(u32 device_va, const DrawCall &call) {
   if (!device)
     return nullptr;
   ClearPending(device);
-  DrawCapture *capture = g_capture_pool.Take();
-  // assign() keeps a pooled capture's storage (Snapshot() made a new vector each time).
+  DrawCapture *capture = TakeWhole();
+  // A pooled capture's storage is kept (Snapshot() made a new vector each time).
   const auto *bytes = reinterpret_cast<const u8 *>(device);
-  capture->state.assign(bytes, bytes + d3d::kDeviceSnapshotSize);
+  capture->state.Assign(bytes, d3d::kDeviceSnapshotSize);
   capture->snapshot = SnapshotKind::Whole;  // sa2-nx
   capture->verify.clear();
   capture->call = call;
@@ -806,20 +858,20 @@ DrawCapture *CaptureDelta(u32 device_va, const DrawCall &call) {
   if (!device)
     return nullptr;
   DeltaChain &c = g_delta;
-  DrawCapture *capture = g_capture_pool.Take(true);
-  capture->call = call;
-  capture->call.up_vertices = nullptr;
-  capture->call.up_indices = nullptr;
   const auto *bytes = reinterpret_cast<const u8 *>(device);
   // me2_renut_watch_raw: raw deltas leave the shadow behind; a compare after them starts the chain again.
   const bool raw = WatchRawOn();
   if (!raw && c.raw_since_rebase)
     c.device = nullptr;
+  DrawCapture *capture = c.device != device ? TakeWhole() : g_capture_pool.Take(true);
+  capture->call = call;
+  capture->call.up_vertices = nullptr;
+  capture->call.up_indices = nullptr;
   if (c.device != device) {
     // The chain's first draw (or a frame's): the whole device, which the render thread takes as its own.
     for (auto &mask : device->m_Pending)
       mask = 0;
-    capture->state.assign(bytes, bytes + d3d::kDeviceSnapshotSize);
+    capture->state.Assign(bytes, d3d::kDeviceSnapshotSize);
     std::memcpy(c.shadow, bytes, d3d::kDeviceSnapshotSize);
     c.device = device;
     // me2-nx-deko (2026-11-04): the watched range follows the chain's device; the shadow is whole again, so the marks
@@ -844,36 +896,17 @@ DrawCapture *CaptureDelta(u32 device_va, const DrawCall &call) {
     c.vs = c.ps = 0;
     for (auto &mask : device->m_Pending)
       mask = 0;
-    std::vector<u8> &out = capture->state;
-    if (out.size() < kDeltaMaxBytes)
-      out.resize(kDeltaMaxBytes);  // once per pooled capture: written below, never cleared
-    u8 *const begin = out.data();
     // me2-nx-deko (2026-11-03): a pooled capture's buffer was last read on the render thread's core; a delta writes
     // ~500 bytes of it (console logs: 2 chunks and 5 constant groups a draw). Asked for now, they arrive while the 39
     // chunks are compared below instead of stalling the writes after it.
-    for (u32 line = 0; line < 512; line += 64)
-      __builtin_prefetch(begin + line, 1);
-    u8 *to = begin + sizeof(DeltaHeader);
+    if (const u8 *const last = capture->state.data())
+      for (u32 line = 0; line < 512; line += 64)
+        __builtin_prefetch(last + line, 1);
     DeltaHeader h{};
-    u32 chunks = 0;
     const DeltaChunkList &list = DeltasNarrowOn() ? kDeltaReadChunks : kDeltaAllChunks;
     const bool neon = NeonCompareOn();  // sa2-nx (sa2_renut_neon_compare)
-    // Chunk i differs: into the shadow and the delta (in increasing i, the order DeviceForDraw reads them back).
-    const auto take = [&](u32 i) {
-      const u32 at = DeltaChunkOffset(i), size = DeltaChunkSize(i);
-      if (size == kDeltaUnitBytes) {
-        // me2-nx-deko (2026-10-27): fixed-size copies stay inline (the variable size called the library memcpy twice
-        // a chunk: memmove 4 % of the UE3 render thread in the 22:5x stacks).
-        std::memcpy(c.shadow + at, bytes + at, kDeltaUnitBytes);
-        std::memcpy(to, bytes + at, kDeltaUnitBytes);
-      } else {
-        std::memcpy(c.shadow + at, bytes + at, size);
-        std::memcpy(to, bytes + at, size);
-      }
-      to += size;
-      h.chunks[i / 64] |= uint64_t(1) << (i % 64);
-      ++chunks;
-    };
+    // ME1-NX (2026-12-31): first which chunks differ, then room for exactly those, then the copies.
+    const auto take = [&h](u32 i) { h.chunks[i / 64] |= uint64_t(1) << (i % 64); };
     u32 k = 0;
     if (WatchChunksOn()) {
       // me2-nx-deko (2026-11-04): only the marked chunks, compared (a mark means written, maybe with the same value).
@@ -904,21 +937,8 @@ DrawCapture *CaptureDelta(u32 device_va, const DrawCall &call) {
           }
         }
       }
-      // Increasing i: the order DeviceForDraw reads them back.
       if (raw) {
         // Copied as they are (the shadow is left behind: compared on Renut's render thread).
-        for (u32 word = 0; word < 2; ++word) {
-          for (uint64_t bits = look.w[word]; bits; bits &= bits - 1) {
-            const u32 i = word * 64 + u32(std::countr_zero(bits));
-            const u32 at = DeltaChunkOffset(i), size = DeltaChunkSize(i);
-            if (size == kDeltaUnitBytes)
-              std::memcpy(to, bytes + at, kDeltaUnitBytes);
-            else
-              std::memcpy(to, bytes + at, size);
-            to += size;
-            ++chunks;
-          }
-        }
         h.chunks[0] = look.w[0];
         h.chunks[1] = look.w[1];
         h.raw = 1;
@@ -956,6 +976,29 @@ DrawCapture *CaptureDelta(u32 device_va, const DrawCall &call) {
       if (differs)
         take(i);
     }
+    const u32 chunks = u32(std::popcount(h.chunks[0]) + std::popcount(h.chunks[1]));
+    const u32 groups = u32(std::popcount(vs) + std::popcount(ps));
+    u8 *const begin = capture->state.Room(sizeof(DeltaHeader) + size_t(chunks + groups) * kDeltaUnitBytes);
+    u8 *to = begin + sizeof(DeltaHeader);
+    // The chunks into the delta and the shadow, in increasing i (the order DeviceForDraw reads them back).
+    for (u32 word = 0; word < 2; ++word) {
+      for (uint64_t bits = h.chunks[word]; bits; bits &= bits - 1) {
+        const u32 i = word * 64 + u32(std::countr_zero(bits));
+        const u32 at = DeltaChunkOffset(i), size = DeltaChunkSize(i);
+        if (size == kDeltaUnitBytes) {
+          // me2-nx-deko (2026-10-27): fixed-size copies stay inline (the variable size called the library memcpy twice
+          // a chunk: memmove 4 % of the UE3 render thread in the 22:5x stacks).
+          if (!h.raw)
+            std::memcpy(c.shadow + at, bytes + at, kDeltaUnitBytes);
+          std::memcpy(to, bytes + at, kDeltaUnitBytes);
+        } else {
+          if (!h.raw)
+            std::memcpy(c.shadow + at, bytes + at, size);
+          std::memcpy(to, bytes + at, size);
+        }
+        to += size;
+      }
+    }
     for (const auto [dirty, base] : {std::pair{vs, kDeltaVertexF}, std::pair{ps, kDeltaPixelF}}) {
       ForEachGroupRun(dirty, [&](u32 first, u32 count) {
         const u32 group_bytes = count * kDeltaUnitBytes;
@@ -972,7 +1015,7 @@ DrawCapture *CaptureDelta(u32 device_va, const DrawCall &call) {
     ++c.deltas;
     c.bytes += uint64_t(to - begin);
     c.chunks += chunks;
-    c.groups += uint64_t(std::popcount(vs) + std::popcount(ps));
+    c.groups += groups;
   }
   if (DeltasVerifyOn())
     capture->verify.assign(bytes, bytes + d3d::kDeviceSnapshotSize);
@@ -1077,9 +1120,9 @@ void QueueDraw(u32 device_va, const DrawCall &call, u32 up_vertex_bytes, u32 up_
   if (!capture)
     return;
   if (call.up_vertices)
-    capture->vertices.assign(call.up_vertices, call.up_vertices + up_vertex_bytes);
+    AssignGrown(capture->vertices, call.up_vertices, up_vertex_bytes);
   if (call.up_indices)
-    capture->indices.assign(call.up_indices, call.up_indices + up_index_bytes);
+    AssignGrown(capture->indices, call.up_indices, up_index_bytes);
   QueueCapture(capture);
 }
 
@@ -1099,7 +1142,7 @@ void QueueDeferredDraw(u32 device_va, const DrawCall &call, const u8 *scratch, u
       if (it != g_deferred.end()) {
         // One not flushed (FlushDeferredVertices above queues it, so none is expected): dropped as the original
         // replaced it; its delta never reaches the render thread, so the chain rebases.
-        g_capture_pool.Give(it->second.capture);
+        GiveBack(it->second.capture);
         g_deferred.erase(it);
         g_deferred_count.store(g_deferred.size(), std::memory_order_release);
         g_delta.device = nullptr;
@@ -1127,12 +1170,12 @@ void QueueDeferredDraw(u32 device_va, const DrawCall &call, const u8 *scratch, u
   if (!capture)
     return;
   if (!scratch) {
-    g_capture_pool.Give(capture);
+    GiveBack(capture);
     return;
   }
   std::lock_guard lock(g_deferred_mutex);
   DeferredDraw &slot = g_deferred[device_va];
-  g_capture_pool.Give(slot.capture);  // one not flushed (the original replaced it the same way)
+  GiveBack(slot.capture);  // one not flushed (the original replaced it the same way)
   slot = {capture, scratch, bytes, index_scratch, index_bytes};
   g_deferred_count.store(g_deferred.size(), std::memory_order_release);
 }
@@ -1156,20 +1199,9 @@ void FlushDeferredVertices(u32 device_va) {
     g_deferred.erase(it);
     g_deferred_count.store(g_deferred.size(), std::memory_order_release);
   }
-  // Dunwall (2026-11-12, perf item 2): pooled captures keep their vectors' storage, but assign() sizes it exactly, so
-  // a capture reallocated whenever its next Begin*Vertices draw was a little bigger (malloc + free under newlib's one
-  // lock on UE3's render thread: ~0.8 % of it in slow frames of NRO b4563e94). Grown in powers of two (at least 1 KB),
-  // a capture reallocates a few times in its life.
-  const auto grow = [](std::vector<u8> &v, size_t n) {
-    if (v.capacity() < n)
-      v.reserve(std::bit_ceil(std::max<size_t>(n, 1024)));
-  };
-  grow(deferred.capture->vertices, deferred.bytes);
-  deferred.capture->vertices.assign(deferred.scratch, deferred.scratch + deferred.bytes);
+  AssignGrown(deferred.capture->vertices, deferred.scratch, deferred.bytes);
   if (deferred.index_scratch)
-    grow(deferred.capture->indices, deferred.index_bytes);
-  if (deferred.index_scratch)
-    deferred.capture->indices.assign(deferred.index_scratch, deferred.index_scratch + deferred.index_bytes);
+    AssignGrown(deferred.capture->indices, deferred.index_scratch, deferred.index_bytes);
   else
     deferred.capture->indices.clear();
   QueueCapture(deferred.capture);
@@ -1182,8 +1214,8 @@ void QueueClear(u32 device_va, u32 flags, const ClearRect *rect, const float col
   const auto *device = GuestPtr<const u8>(device_va);
   if (!device)
     return;
-  DrawCapture *args = g_capture_pool.Take();  // banjo-nx (2026-10-19): pooled, see DrawCapture
-  args->state.assign(device, device + d3d::kDeviceSnapshotSize);
+  DrawCapture *args = TakeWhole();  // banjo-nx (2026-10-19): pooled, see DrawCapture
+  args->state.Assign(device, d3d::kDeviceSnapshotSize);
   args->has_rect = rect != nullptr;
   args->rect = rect ? *rect : ClearRect{};
   std::memcpy(args->color, color, sizeof(args->color));
@@ -1193,7 +1225,7 @@ void QueueClear(u32 device_va, u32 flags, const ClearRect *rect, const float col
   render_thread::Queue([args] {
     ClearStateLocked(args->state.data(), args->flags, args->has_rect ? &args->rect : nullptr, args->color,
                      args->depth, args->stencil);
-    g_capture_pool.Give(args, true);
+    GiveBack(args, true);
   });
 }
 
@@ -1207,8 +1239,8 @@ void QueueResolve(u32 device_va, u32 flags, const ClearRect *source_rect, u32 de
     return;
   // The destination header as it is now: the game often builds it on the
   // stack (as for recorded resolves).
-  DrawCapture *args = g_capture_pool.Take();  // banjo-nx (2026-10-19): pooled, see DrawCapture
-  args->state.assign(device, device + d3d::kDeviceSnapshotSize);
+  DrawCapture *args = TakeWhole();  // banjo-nx (2026-10-19): pooled, see DrawCapture
+  args->state.Assign(device, d3d::kDeviceSnapshotSize);
   args->has_rect = source_rect != nullptr;
   args->rect = source_rect ? *source_rect : ClearRect{};
   args->has_color = clear_color != nullptr;
@@ -1231,7 +1263,7 @@ void QueueResolve(u32 device_va, u32 flags, const ClearRect *source_rect, u32 de
                        args->dest_texture_va, args->has_dest_format ? &args->dest_format : nullptr,
                        args->dest_x, args->dest_y, args->dest_level, args->dest_slice,
                        args->has_color ? args->color : nullptr, args->depth, args->stencil);
-    g_capture_pool.Give(args, true);
+    GiveBack(args, true);
   });
 }
 

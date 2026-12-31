@@ -36,6 +36,7 @@
 #include "renut_engine/gpu/backend/queued.h"
 #include "renut_engine/display_sync.h"  // sa2-nx (2026-10-20): banjo_display_sync
 #include "renut_engine/gpu/guest/guest_memory.h"
+#include "me2nx_src/me2nx_frame_pacing.h"  // ME1-NX (2026-12-31): one frame in hand
 
 REXCVAR_DEFINE_BOOL(sa2_renut_vblank_pacing, true, "SA2",
                     "Renut's renderer (sa2_renderer = renut): each Swap is released at the game's presentation interval "
@@ -227,6 +228,16 @@ void PaceSwap(uint32_t device_va) {
   static const bool pacing = REXCVAR_GET(sa2_renut_vblank_pacing);
   static const bool on = pacing && !REXCVAR_GET(me2_unlock_framerate);
   if (const int32_t limit = REXCVAR_GET(me2_fps_limit); limit >= 0 && pacing && device_va) {
+    // ME1-NX (2026-12-31): at 30 fps by the screen's refresh, with a frame in hand (me2nx_frame_pacing.cpp); the timer
+    // below only while the refresh is not known.
+    const auto now = Clock::now();
+    const uint64_t now_ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count());
+    if (const uint64_t release = me2nx::pacing::Release(now_ns)) {
+      if (release > now_ns)
+        SleepUntil(Clock::time_point(std::chrono::duration_cast<Clock::duration>(std::chrono::nanoseconds(release))));
+      NoteRelease(now, Clock::now(), release <= now_ns);
+      return;
+    }
     PaceAtRate(limit == 0 ? DisplayRefreshHz() : uint32_t(limit));  // ME2 (2026-11-14): me2_fps_limit
     g_started = false;  // the game's own pacing starts afresh if the cap is taken off
     return;

@@ -72,6 +72,8 @@ struct HostSurface {
   // banjo-nx (2026-10-19, banjo_renut_resolve_skip): bumped by every draw that can write it (a colour write mask; for
   // depth, a depth write or stencil writes) and every clear of it; part of a resolve's signature.
   uint64_t writes = 0;
+  // ME1-NX (2026-12-31, me2nx_renut_masked_early_z): how often a depth target was cleared (also by a draw).
+  uint64_t depth_resets = 0;
   // me2-nx-deko (2026-10-25, me2_renut_edram_7e3_alias): RB_COLOR_INFO of the view (EDRAM format at bits 16-19), and the
   // order of the last write (draw or clear) among all targets, so a view over EDRAM another format wrote later can take
   // that content (SyncEdramAliasLocked).
@@ -101,6 +103,8 @@ struct HostSurface {
   float clear_depth = 0.0f;
   uint32_t clear_stencil = 0;
   bool stencil_used = false;
+  // ME1-NX (2026-12-31, me2nx_renut_scene_keep; render/draw.cpp, "The scene kept across a shadowed light"): it is the one.
+  bool keeps = false;
 
   // gpu_profile labels of draws with it as the first target: color only,
   // color with depth, depth only. Made on first use.
@@ -204,6 +208,9 @@ uint32_t DepthImageViewSlotLocked(plume::RenderTexture *texture, plume::RenderFo
                                   std::vector<DepthImage::View> &views, const plume::RenderComponentMapping &mapping);
 // render/draw.cpp: a depth target is about to go; the destinations that still hold its content get it first.
 void DepthHandOverBeforeRetireLocked(HostSurface *surface);
+// ME1-NX (2026-12-31, me2nx_renut_scene_keep): a surface that 'keeps' is about to be used as 'layout' says; it goes.
+void SceneKeepTouchedLocked(HostSurface *surface, plume::RenderTextureLayout layout);
+void SceneKeepBeforeRetireLocked(HostSurface *surface);
 
 // Framebuffer over up to 4 color targets plus depth; cached per target set.
 plume::RenderFramebuffer *GetFramebufferLocked(HostSurface *const *colors, uint32_t color_count,

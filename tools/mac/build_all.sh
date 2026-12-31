@@ -117,6 +117,10 @@ step "4/9 translating the game's program to C++ (~15 min)"
 if [ -f app/generated/default/codegen.build.stamp ] && [ "$FRESH" = 0 ] &&
    [ app/generated/default/codegen.build.stamp -nt assets/game_root/default.xex ]; then
   skip "app/generated"
+  # Which calls go through this port's own code, and what is fetched ahead, is written into the translated code: brought
+  # up to date after a `git pull` (seconds; only files that differ are written, and a recorded profile still fits).
+  update_generated() { python3 tools/direct_calls.py --redo && python3 tools/fetch_ahead.py; }
+  run "its links to this version's code" update_generated
 else run "codegen (log: out/codegen.log, out/post_codegen.log)" bash tools/mac/codegen.sh; fi
 
 # --- 5. DLC ----------------------------------------------------------------------------------------------------------

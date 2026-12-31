@@ -1652,6 +1652,12 @@ namespace plume {
         g_wantedSwapChainSize.store(width && height ? (uint64_t(width) << 32 | height) : 0, std::memory_order_relaxed);
     }
 
+    static std::atomic<uint32_t> g_swapInterval{1};
+
+    void Deko3DSetSwapInterval(uint32_t refreshes) {
+        g_swapInterval.store(refreshes, std::memory_order_relaxed);
+    }
+
     Deko3DSwapChain::Deko3DSwapChain(Deko3DCommandQueue *queue, const RenderSwapChainDesc &desc) : queue(queue), device(queue->device), desc(desc) {
         resize();
     }
@@ -1733,6 +1739,7 @@ namespace plume {
             return false;
         }
         dkSwapchainSetSwapInterval(swapchain, vsync ? 1 : 0);
+        interval = 1;
         logf("swapchain: %u images of %ux%u (format %d), swap interval %u", count, w, h, int(format), vsync ? 1u : 0u);
         return true;
     }
@@ -1749,6 +1756,7 @@ namespace plume {
         vsync = vsyncEnabled;
         if (swapchain)
             dkSwapchainSetSwapInterval(swapchain, vsync ? 1 : 0);
+        interval = 1;
     }
 
     RenderTexture *Deko3DSwapChain::getTexture(uint32_t textureIndex) {
@@ -1772,6 +1780,10 @@ namespace plume {
     bool Deko3DSwapChain::present(uint32_t textureIndex, RenderCommandSemaphore **, uint32_t) {
         if (!swapchain)
             return false;
+        if (const uint32_t wanted = g_swapInterval.load(std::memory_order_relaxed); vsync && wanted != interval) {
+            dkSwapchainSetSwapInterval(swapchain, wanted);
+            interval = wanted;
+        }
         dkQueuePresentImage(device->queue, swapchain, int(textureIndex));
         queueOp(kOpPresent, 0, g_lastSubmittedCrumb, int32_t(textureIndex));
         return true;

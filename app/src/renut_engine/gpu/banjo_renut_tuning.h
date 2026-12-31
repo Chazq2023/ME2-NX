@@ -57,7 +57,7 @@ struct Latched {
   bool late_input = false;
   bool ring_cleaner = false;
   bool push_constants_verify = false;
-  bool diag_gpu_shaders = false;
+  std::atomic<bool> diag_gpu_shaders{false};  // ME1-NX: may change in play (SetDiagGpuShaders)
   bool diag_trim_poison = false;
   bool half_pixel_offset = false;
   bool point_minmax_radius = false;
@@ -220,7 +220,8 @@ void CountDepthOnly();
 // from the pixel shader's exits on (OutputTrimMask in render/pipeline.cpp, banjoTrim in shader_common.h). A/B 12.
 inline bool OutputTrimOn() { return Latch().output_trim && g_ab_off.load(std::memory_order_relaxed) != 12; }
 inline bool DiagTrimPoison() { return Latch().diag_trim_poison; }  // banjo_renut_diag_trim_poison: its test
-inline bool DiagGpuShadersOn() { return Latch().diag_gpu_shaders; }  // banjo_renut_diag_gpu_shaders (package 28b): the GPU profile split by pixel shader
+void SetDiagGpuShaders(bool on);  // ME1-NX: the options menu's "Logging" (me2nx_logging.cpp)
+inline bool DiagGpuShadersOn() { return Latch().diag_gpu_shaders.load(std::memory_order_relaxed); }  // banjo_renut_diag_gpu_shaders (package 28b): the GPU profile split by pixel shader
 // banjo_gpu_depth_words_view under Renut's renderer (package 28): textures over a depth resolve's memory sample its
 // words texture through a view instead of a copy (WordsViewSlot in render/textures.cpp). In-run A/B target 13. Counted:
 // binds of such a texture through the view or with the copy path.

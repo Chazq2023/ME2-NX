@@ -82,6 +82,14 @@ void ShutdownLogging();
 void FlushLogging();
 
 /**
+ * ME1-NX: the file log begun and ended while the program runs (it starts by itself with log_to_file). StartFileLog opens
+ * the next <dir>/<app_name>_NNN.log; false, with the reason, when it cannot. StopFileLog writes what is left and closes it.
+ */
+bool StartFileLog(const std::string& dir, const std::string& app_name, std::string& error);
+void StopFileLog();
+bool FileLogOn();
+
+/**
  * Register a new log category at runtime.
  *
  * The returned handle can be used with REXLOG_CAT_* macros and all

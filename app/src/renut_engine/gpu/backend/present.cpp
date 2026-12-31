@@ -29,6 +29,7 @@
 #include "renut_engine/gpu/backend/video.h"
 #include "renut_engine/gpu/backend/video_internal.h"
 #include "renut_engine/gpu/banjo_renut_capture.h"
+#include "me2nx_src/me2nx_frame_pacing.h"  // ME1-NX (2026-12-31): one frame in hand
 #if defined(PLUME_DEKO3D)
 #include <plume_deko3d.h>  // banjo-nx: banjo_renut_capture_raw's format check
 #endif
@@ -420,7 +421,8 @@ bool DiagTextureImageLocked(PresentImage &out) {
 }
 
 // Records the back-buffer pass and presents. Caller holds s.mutex.
-void PresentLocked(VideoState &s, const PresentImage *image) {
+// ME1-NX (2026-12-31): whether an image went to the display; '*acquire_ms': the wait for one to draw into.
+bool PresentLocked(VideoState &s, const PresentImage *image, double *acquire_ms) {
   if (g_frame_end)
     g_frame_end();  // ME2 (2026-10-28, me2_occlusion_umbra_defer): draws still held back are dropped (draw.h)
   // Logs, once, why the GPU stopped if an earlier submission faulted.
@@ -437,7 +439,7 @@ void PresentLocked(VideoState &s, const PresentImage *image) {
     // Minimized or failed resize: keep the frame ring moving without a present.
     if (s.list_open)
       detail::SubmitAndAdvance(s, nullptr, nullptr);
-    return;
+    return false;
   }
 
   plume::RenderCommandSemaphore *acquire = s.acquire_semaphores[s.frame].get();
@@ -446,18 +448,21 @@ void PresentLocked(VideoState &s, const PresentImage *image) {
     render_thread::WaitScope wait;
     return s.swap_chain->acquireTexture(acquire, &image_index);
   };
+  const auto acquire_from = std::chrono::steady_clock::now();
   if (!acquire_image()) {
     RebuildSwapChain(s);
     acquire = s.acquire_semaphores[s.frame].get();
     if (s.swap_framebuffers.empty() || !acquire_image()) {
       if (s.list_open)
         detail::SubmitAndAdvance(s, nullptr, nullptr);
-      return;
+      return false;
     }
   }
 
+  *acquire_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - acquire_from).count();
+
   if (!Video::EnsureCommandListLocked())
-    return;
+    return false;
   static const uint32_t kProfileLabel = gpu_profile::Label("present and overlays");
   gpu_profile::Mark(s, kProfileLabel);
   plume::RenderCommandList *cmd = s.command_list;
@@ -499,6 +504,9 @@ void PresentLocked(VideoState &s, const PresentImage *image) {
   plume::RenderCommandSemaphore *present_semaphore = s.present_semaphores[image_index].get();
   detail::SubmitAndAdvance(s, acquire, present_semaphore);
   plume::RenderCommandSemaphore *waits[] = {present_semaphore};
+#if defined(PLUME_DEKO3D)
+  plume::Deko3DSetSwapInterval(me2nx::pacing::SwapInterval());
+#endif
   bool presented;
   {
     // With vsync the present can hold until the display takes a frame.
@@ -507,6 +515,7 @@ void PresentLocked(VideoState &s, const PresentImage *image) {
   }
   if (!presented)
     s.resize_requested.store(true, std::memory_order_release);
+  return presented;
 }
 
 } // namespace
@@ -539,6 +548,24 @@ struct PresentFence {
 std::mutex g_present_fence_mutex;
 PresentFence g_present_fences[kPresentFences];
 std::atomic<uint64_t> g_present_count{0};
+
+// The image PresentLocked gave to the display. ME1-NX (2026-12-31): an overlay's own too, for the count of the images on
+// their way (me2nx_frame_pacing.cpp).
+void NotePresentLocked(VideoState &s, double acquire_ms) {
+  uint64_t index;
+  {
+    // The frame just submitted: the slot before the one SubmitAndAdvance moved to.
+    std::lock_guard fence_lock(g_present_fence_mutex);
+    index = g_present_count.load(std::memory_order_relaxed) + 1;
+    PresentFence &p = g_present_fences[index % kPresentFences];
+    p.index = index;
+#if defined(PLUME_DEKO3D)
+    p.fence = plume::Deko3DCopyFence(s.fences[(s.frame + kFramesInFlight - 1) % kFramesInFlight].get());
+#endif
+    g_present_count.store(index, std::memory_order_release);
+  }
+  me2nx::pacing::Queued(index, acquire_ms);
+}
 } // namespace
 
 void Video::SetGammaRamp(const uint8_t *big_endian_words) {
@@ -591,20 +618,12 @@ void Video::Present(const PresentImage *image) {
   std::lock_guard lock(s.mutex);
   if (!s.host_ready || s.shutting_down.load(std::memory_order_acquire))
     return;
-  PresentLocked(s, image);
+  double acquire_ms = 0.0;
+  const bool presented = PresentLocked(s, image, &acquire_ms);
   s.last_guest_present_ms.store(NowMs(), std::memory_order_release);
   detail::LatencyTrimLocked(s);  // banjo-nx (2026-10-20, input latency, banjo_deko3d_latency_trim)
-  {
-    // The frame just submitted: the slot before the one SubmitAndAdvance moved to.
-    std::lock_guard fence_lock(g_present_fence_mutex);
-    const uint64_t index = g_present_count.load(std::memory_order_relaxed) + 1;
-    PresentFence &p = g_present_fences[index % kPresentFences];
-    p.index = index;
-#if defined(PLUME_DEKO3D)
-    p.fence = plume::Deko3DCopyFence(s.fences[(s.frame + kFramesInFlight - 1) % kFramesInFlight].get());
-#endif
-    g_present_count.store(index, std::memory_order_release);
-  }
+  if (presented)
+    NotePresentLocked(s, acquire_ms);
 }
 
 void Video::PresentOverlayOnly() {
@@ -640,7 +659,9 @@ void Video::PresentOverlayOnly() {
   // display keeps the last picture, as the 360's did.
   if (s.guest_ready && !image.texture)
     return;
-  PresentLocked(s, image.texture ? &image : nullptr);
+  double acquire_ms = 0.0;
+  if (PresentLocked(s, image.texture ? &image : nullptr, &acquire_ms))
+    NotePresentLocked(s, acquire_ms);
 }
 
 bool CaptureFrame(rex::ui::RawImage &out, int timeout_ms) {

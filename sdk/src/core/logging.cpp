@@ -411,6 +411,45 @@ class WriterFileSink final : public spdlog::sinks::base_sink<std::mutex> {
   std::thread writer_;
 };
 
+// ME1-NX (2026-12-31): the file log's place in every logger, there from the start and empty while no file is written, so
+// that a log can begin and end while the game runs (StartFileLog, StopFileLog: the options menu's "Logging"). A logger's
+// list of sinks cannot change while other threads log.
+class SwitchableSink final : public spdlog::sinks::sink {
+ public:
+  void Set(spdlog::sink_ptr inner) {
+    {
+      std::lock_guard lock(mutex_);
+      inner_.swap(inner);
+      on_.store(inner_ != nullptr, std::memory_order_release);
+    }
+    // The one before ends here, outside the lock: its last lines may take the SD card a while.
+  }
+  bool On() const { return on_.load(std::memory_order_acquire); }
+
+  void log(const spdlog::details::log_msg& msg) override {
+    if (!On())
+      return;
+    std::lock_guard lock(mutex_);
+    if (inner_)
+      inner_->log(msg);
+  }
+  void flush() override {
+    if (!On())
+      return;
+    std::lock_guard lock(mutex_);
+    if (inner_)
+      inner_->flush();
+  }
+  void set_pattern(const std::string&) override {}  // the inner sink has its own
+  void set_formatter(std::unique_ptr<spdlog::formatter>) override {}
+
+ private:
+  std::mutex mutex_;
+  std::atomic<bool> on_{false};
+  spdlog::sink_ptr inner_;
+};
+std::shared_ptr<SwitchableSink> g_switch_sink;  // the same sink as g_file_sink
+
 std::shared_ptr<WriterFileSink> g_file_writer;  // the same sink as g_file_sink when log_file_writer is on
 
 std::filesystem::path NextSequentialLogPath(const std::filesystem::path& logs_dir,
@@ -548,6 +587,58 @@ std::shared_ptr<spdlog::logger> CreateCategoryLogger(const std::string& name) {
 
 }  // namespace
 
+namespace {
+
+// g_mutex held, g_switch_sink there.
+void OpenFileLogLocked(const std::string& path) {
+  const size_t max_size = static_cast<size_t>(REXCVAR_GET(log_max_file_size_mb)) * 1024 * 1024;
+  const size_t max_files = static_cast<size_t>(REXCVAR_GET(log_max_files));
+  spdlog::sink_ptr sink;
+  if (REXCVAR_GET(log_file_writer)) {
+    g_file_writer = WriterFileSink::Open(path, max_size, max_files,
+                                         static_cast<size_t>(REXCVAR_GET(log_file_writer_buffer_kb)) * 1024);
+    sink = g_file_writer;
+  }
+  if (!sink)
+    sink = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(path, max_size, max_files, false);
+  sink->set_level(spdlog::level::trace);
+  sink->set_pattern(g_config.file_pattern);
+  g_switch_sink->Set(std::move(sink));
+}
+
+}  // namespace
+
+bool StartFileLog(const std::string& dir, const std::string& app_name, std::string& error) {
+  std::lock_guard lock(g_mutex);
+  if (!g_switch_sink) {
+    error = "no logging";
+    return false;
+  }
+  if (g_switch_sink->On())
+    return true;
+  try {  // a full or missing card
+    OpenFileLogLocked(NextSequentialLogPath(dir, app_name).string());
+  } catch (const std::exception& e) {
+    error = e.what();
+    return false;
+  }
+  return true;
+}
+
+void StopFileLog() {
+  std::shared_ptr<WriterFileSink> writer;  // ends last, after the lock: it writes what it still has
+  std::lock_guard lock(g_mutex);
+  if (!g_switch_sink)
+    return;
+  writer.swap(g_file_writer);
+  g_switch_sink->Set(nullptr);
+}
+
+bool FileLogOn() {
+  std::lock_guard lock(g_mutex);
+  return g_switch_sink && g_switch_sink->On();
+}
+
 void InitLoggingEarly() {
   std::lock_guard lock(g_mutex);
   if (g_early_initialized || g_initialized)
@@ -630,21 +721,11 @@ void InitLogging(const LogConfig& config) {
                                           : std::filesystem::path(config.log_dir);
     resolved_path = NextSequentialLogPath(log_dir, config.app_name).string();
   }
-  if (!resolved_path.empty()) {
-    const size_t max_size = static_cast<size_t>(REXCVAR_GET(log_max_file_size_mb)) * 1024 * 1024;
-    const size_t max_files = static_cast<size_t>(REXCVAR_GET(log_max_files));
-    spdlog::sink_ptr sink;
-    if (REXCVAR_GET(log_file_writer)) {
-      g_file_writer = WriterFileSink::Open(resolved_path, max_size, max_files,
-                                           static_cast<size_t>(REXCVAR_GET(log_file_writer_buffer_kb)) * 1024);
-      sink = g_file_writer;
-    }
-    if (!sink)
-      sink = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(resolved_path, max_size, max_files, false);
-    sink->set_level(spdlog::level::trace);
-    sink->set_pattern(config.file_pattern);
-    g_file_sink = sink;
-  }
+  g_switch_sink = std::make_shared<SwitchableSink>();
+  g_switch_sink->set_level(spdlog::level::trace);
+  g_file_sink = g_switch_sink;
+  if (!resolved_path.empty())
+    OpenFileLogLocked(resolved_path);
 
   g_extra_sinks = config.extra_sinks;
 
@@ -716,6 +797,7 @@ void ShutdownLogging() {
   g_registry.clear();
   g_console_sink.reset();
   g_file_sink.reset();
+  g_switch_sink.reset();
   g_file_writer.reset();
   g_early_sink.reset();
   g_extra_sinks.clear();

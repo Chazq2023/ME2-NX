@@ -584,7 +584,10 @@ class GcPass {
       own.clear();
     }
     void RunOwnCode(Host& host) {
-      std::vector<uint32_t> now;
+      // Kept, like every list here: a new one each time was ~170 trips to the memory allocator a pass, whose lock the
+      // helpers and the renderer hold too: 3 ms of a pass of 17 on the Citadel (run 26).
+      std::vector<uint32_t>& now = p->own_now_;
+      now.clear();
       {
         std::lock_guard lock(p->mutex_);
         now.swap(p->own_);
@@ -674,7 +677,7 @@ class GcPass {
   std::vector<uint32_t> pool_, own_, later_kill_, later_tokens_;
   GcCounts counts_;
   // The game's thread's, and one block's finder's:
-  std::vector<uint32_t> late_;
+  std::vector<uint32_t> late_, own_now_;
   std::vector<std::vector<uint32_t>> found_;
   Worker workers_[kMaxWorkers];
 };

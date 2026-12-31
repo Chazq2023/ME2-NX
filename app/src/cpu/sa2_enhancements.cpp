@@ -44,8 +44,7 @@ REXCVAR_DEFINE_INT32(switch_profile_stacks_top, 0, "SA2 enhancements",
 // uses little CPU and was never sampled. E.g. "X82FE7F48,Audio Worker,X82E22A90".
 REXCVAR_DEFINE_STRING(switch_profile_stacks_always, "", "SA2 enhancements",
                       "Switch: with switch_profile_stacks_top, also sample these threads at every tick (name substrings, "
-                      "comma separated, e.g. \"X82FE7F48,Audio Worker\")")
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+                      "comma separated, e.g. \"X82FE7F48,Audio Worker\")");  // ME1-NX: set when "Detailed" is switched on
 REXCVAR_DEFINE_BOOL(switch_profile_hitches_only, false, "SA2 enhancements",
                     "Switch: with switch_profile_stacks, write only the long frames' stacks (rex_hitches.log), not the "
                     "whole profile: the writing itself holds the game")

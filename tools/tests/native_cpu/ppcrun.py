@@ -24,6 +24,8 @@ def run(img,fn,args,mem,limit=4000,fargs=(),calls=None,regs=None):
     def fb(v): return struct.unpack('>Q',struct.pack('>d',v))[0]
     def bf(v): return struct.unpack('>d',struct.pack('>Q',v&M))[0]
     raw={}  # fprs that hold integer bits
+    v={}    # vector registers: four floats
+    f32=lambda x: struct.unpack('>f',struct.pack('>f',x))[0]
     for _ in range(limit):
         w=img.word(pc); op=w>>26; rt=(w>>21)&31; ra=(w>>16)&31; rb=(w>>11)&31; d=s(w&0xffff,16); ui=w&0xffff; nx=pc+4
         ea=((g[ra] if ra else 0)+d)&0xffffffff
@@ -137,6 +139,9 @@ def run(img,fn,args,mem,limit=4000,fargs=(),calls=None,regs=None):
             elif xo==954: g[ra]=s(SS,8)&M; res=g[ra]
             elif xo==0: cmpset(rt>>2,s(A,64 if rt&1 else 32),s(B,64 if rt&1 else 32)); rc=0
             elif xo==32: k=M if rt&1 else 0xffffffff; cmpset(rt>>2,A&k,B&k); rc=0
+            elif xo==231:   # stvx
+                at=((A if ra else 0)+B)&0xfffffff0; rc=0
+                for i in range(4): mem.store(at+4*i,4,struct.unpack('>I',struct.pack('>f',v[rt][i]))[0])
             elif xo in(23,87,279,21): g[rt]=mem.load(((A if ra else 0)+B)&0xffffffff,{23:4,87:1,279:2,21:8}[xo]); rc=0
             elif xo in(151,215,407,149): mem.store(((A if ra else 0)+B)&0xffffffff,{151:4,215:1,407:2,149:8}[xo],SS); rc=0
             elif xo==535: f[rt]=struct.unpack('>f',struct.pack('>I',mem.load(((A if ra else 0)+B)&0xffffffff,4)))[0]; raw.pop(rt,0); rc=0
@@ -160,6 +165,7 @@ def run(img,fn,args,mem,limit=4000,fargs=(),calls=None,regs=None):
             elif x5==21: r=f[ra]+f[rb]
             elif x5==20: r=f[ra]-f[rb]
             elif x5==18: r=f[ra]/f[rb]
+            elif x5==22: r=math.sqrt(f[rb])
             elif x5==29: r=f[ra]*f[fc]+f[rb]
             elif x5==28: r=f[ra]*f[fc]-f[rb]
             elif x5==30: r=-(f[ra]*f[fc]-f[rb])
@@ -179,6 +185,13 @@ def run(img,fn,args,mem,limit=4000,fargs=(),calls=None,regs=None):
             elif op==63 and xo in(0,32): cmpset(rt>>2,f[ra],f[rb]); pc=nx; continue
             else: raise Halt('fp %d/%d at %08X'%(op,xo,pc))
             f[rt]=sg(r) if op==59 else r; raw.pop(rt,0)
+        elif op==4 and w&0x7F3==0xC3:   # lvx128
+            at=((g[ra] if ra else 0)+g[rb])&0xfffffff0; v[rt|((w>>2)&3)<<5]=[struct.unpack('>f',struct.pack('>I',mem.load(at+4*i,4)))[0] for i in range(4)]
+        elif op==4 and w&0x7FF in(140,396):   # vmrghw, vmrglw
+            k=0 if w&0x7FF==140 else 2; v[rt]=[v[ra][k],v[rb][k],v[ra][k+1],v[rb][k+1]]
+        elif op==5 and w&0x3D0==0x1D0:   # vmsum4fp128, added up as the recompiled code does
+            a=v[ra|((w>>5)&1)<<5|((w>>10)&1)<<6]; b=v[rb|(w&3)<<5]; m=[f32(x*y) for x,y in zip(a,b)]
+            v[rt|((w>>2)&3)<<5]=[f32(f32(m[0]+m[1])+f32(m[2]+m[3]))]*4
         elif op==3:   # twi: a trap (a division by zero, for one) that must not go off
             a=s(g[ra],32); b=s(w&0xffff,16); ua=g[ra]&0xffffffff; ub=b&0xffffffff
             if (rt&16 and a<b) or (rt&8 and a>b) or (rt&4 and a==b) or (rt&2 and ua<ub) or (rt&1 and ua>ub): raise Halt('trap at %08X'%pc)

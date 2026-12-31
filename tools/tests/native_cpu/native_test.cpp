@@ -1,6 +1,8 @@
 // app/me2nx_src/me2nx_native_cpu.cpp itself, with stand-ins for the SDK (stub/), as a library for native_test.py. The game
 // functions it calls go to the interpreter there.
 #include "../../../app/me2nx_src/me2nx_native_cpu.cpp"
+REX_HOOK_RAW(sub_824C2318);  // app/me2nx_src/me2nx_native_bones.cpp, compiled beside this file
+REX_HOOK_RAW(sub_826545D0);
 
 namespace {
 using GameCode = void (*)(uint32_t address, PPCContext* ctx);
@@ -35,7 +37,8 @@ PPCFunc* rex::runtime::ResolveIndirectFunction(uint32_t address) {
 #define GAME(address) \
   extern "C" void __imp__sub_##address(PPCContext& ctx, uint8_t* base) { Fixed<0x##address##u>(ctx, base); }
 GAME(82B5FE38) GAME(82B5F1C0) GAME(82B5F288) GAME(82B5F8D8) GAME(82B60B18) GAME(82302CF0) GAME(823029B8) GAME(82210A50)
-GAME(82303830) GAME(82248CC0) GAME(8230B728) GAME(822FE7B0) GAME(82210970) GAME(82389648) GAME(82AC4AF0)
+GAME(824C2318) GAME(826545D0) GAME(824E5AB8) GAME(82262ED8) GAME(82210368) GAME(82210298)
+GAME(82303830) GAME(82248CC0) GAME(8230B728) GAME(822FE7B0) GAME(82210970) GAME(8244BD40) GAME(82389648) GAME(82AC4AF0)
 
 extern "C" void set_game(GameCode f) { g_game = f; }
 extern "C" void set_helpers(int n) { me2nx_native_gc_helpers = n; }
@@ -48,11 +51,19 @@ extern "C" int native(uint32_t address, uint8_t* base, PPCContext* ctx) {
     case 0x82389648: sub_82389648(*ctx, base); return 1;
     case 0x82AC4AF0: sub_82AC4AF0(*ctx, base); return 1;
     case 0x82AC5400: sub_82AC5400(*ctx, base); return 1;
+    case 0x824C2318: sub_824C2318(*ctx, base); return 1;
+    case 0x826545D0: sub_826545D0(*ctx, base); return 1;
     case 0x82AC4A50: sub_82AC4A50(*ctx, base); return 1;
+    case 0x8244BD40:  // only inside a tick of the game's thread
+      me2nx::tick::g_state.thread = ctx;
+      sub_8244BD40(*ctx, base);
+      me2nx::tick::g_state.thread = nullptr;
+      return 1;
   }
   return 0;
 }
 extern "C" void forget_names() { g_names.Forget(); }
+extern "C" void forget_properties() { g_properties.Forget(); }
 extern "C" int gc_threads() { return g_gc.Threads(); }
 
 // The packer that remembers which sizes did not fit against one that never placed anything before, at every step, on

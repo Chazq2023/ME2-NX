@@ -31,6 +31,7 @@
 #include <rex/ui/keybinds.h>
 
 #include "cpu/sa2_enhancements.h"
+#include "me2nx_logging.h"
 #include "me2nx_options_menu.h"
 #include "me2nx_switch_save.h"
 #include "me/sa2_render_mode.h"
@@ -158,12 +159,13 @@ class Me2nxApp : public rex::ReXApp {
            // A release writes no logs and measures nothing. To look for a problem, me2.toml: log_to_file = true (the log),
            // and as needed switch_profile_report (threads, every 10 s), me2nx_diag_spike_threads (what every thread did in a
            // long frame), renut_gpu_profile = 10 with banjo_renut_diag_gpu_shaders (GPU time per pass and shader).
-           // LOG=1 bash tools/mac/build_switch.sh makes a test build, with the first of them and me2nx_diag_tick on.
+           // The options menu's "Logging" (me2nx_logging.cpp) turns on the log and most of these while the game runs;
+           // LOG=1 bash tools/mac/build_switch.sh makes a test build, which has it on from the start.
 #if defined(ME2NX_TEST_LOG)
-           "log_to_file = true\nme2nx_diag_tick = true\nme2nx_diag_spike_threads = true\ninput_diag_triggers = true\n"
-#else
-           "log_to_file = false\n"
+           "me2nx_logging = true\n"
 #endif
+           // At most four files of 5 MB a session.
+           "log_to_file = false\nlog_max_files = 3\n"
            "switch_profile_report = false\n"
            // A and B as the Switch names them (the Switch's A confirms, as the 360's A); X and Y stay by position.
            "input_p1_a = \"A\"\ninput_p1_b = \"B\"\ninput_p2_a = \"A\"\ninput_p2_b = \"B\"\n"
@@ -177,8 +179,8 @@ class Me2nxApp : public rex::ReXApp {
            // L+R+Minus opens the options menu (me2nx_options_menu.cpp: shadows, render resolution, frame counter; touch or
            // controller; Save writes them into me2.toml).
            "input_app_menu_shortcut = true\n"
-           // The goal is a locked 30 fps: every frame released 1/30 s apart (me2_fps_limit, aligned to the display's
-           // refreshes by banjo_display_sync).
+           // The goal is a locked 30 fps: every second refresh of the screen a frame, with one in hand
+           // (me2nx_frame_pacing.cpp).
            "me2_fps_limit = 30\n"
            // The hashes of the pixel shaders that begin the final pass (DA2: its gameplay tonemap): that pass stays at
            // the display's size when a menu draws after it. None yet for Mass Effect: to be read off the frame log.
@@ -221,12 +223,10 @@ class Me2nxApp : public rex::ReXApp {
     sa2::enh::Resolve();
     REXLOG_INFO("[me2nx] Mass Effect 2 (454108CE, version 0.0.0.1) on Renut; game hooks {}; built {} {}",
                 RENUT_GAME_HOOKS ? "on" : "OFF (no guest function taken over)", __DATE__, __TIME__);
-#if defined(ME2NX_BUILD_STAMP)
-    REXLOG_INFO("[me2nx] build stamp {}", ME2NX_BUILD_STAMP);
-#else
-    REXLOG_INFO("[me2nx] build stamp: none (not a build script build)");
-#endif
+    me2nx::logging::Header();
   }
+
+  void OnConfigLoaded() override { me2nx::logging::AtStart(); }
 
   void OnPreSetup(rex::RuntimeConfig& config) override {
 #if REX_PLATFORM_SWITCH

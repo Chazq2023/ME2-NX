@@ -146,6 +146,9 @@ class ReXApp : public ui::WindowedApp, public ui::WindowListener, public ui::Win
     (void)ui_style;
   }
 
+  /// ME1-NX: called once the built-in defaults and the config file are read, before anything uses them.
+  virtual void OnConfigLoaded() {}
+
   /// Called after logging is initialized. Add log sinks here.
   virtual void OnPostInitLogging() {}
 

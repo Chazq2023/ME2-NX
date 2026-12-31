@@ -168,6 +168,10 @@ struct HostTexture {
   // colour target resolved without bias into a single-level 2D texture of its size and format): the copy is drawn only
   // when the target is written by anything but a whole clear (render/draw.cpp, "Colour hand-over").
   bool color_handover = false;
+  // ME1-NX (2026-12-31, me2nx_renut_scene_keep; render/draw.cpp, "The scene kept across a shadowed light"): a resolve
+  // into it was left out, its content is the scene target's; and that content is gone since.
+  bool kept = false;
+  bool kept_lost = false;
   // me2-nx-deko (2026-11-06): a level of it came from g_texture_replace (the Switch button icons): a point-filtered
   // fetch that shrinks it is filtered linearly instead (TextureBinding::smooth_minify).
   bool replaced_icon = false;
@@ -268,6 +272,9 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
 // (its own texture); and a destination that goes stops holding anything.
 uint32_t DepthHandOverSlotLocked(HostTexture &dest, const plume::RenderComponentMapping &mapping, BindEffects *fx);
 void DepthHandOverForgetLocked(HostTexture &dest);
+// ME1-NX (2026-12-31, me2nx_renut_scene_keep): a texture with 'kept' or 'kept_lost' is about to be read; it goes.
+void SceneKeepReadLocked(HostTexture &t, plume::RenderTextureLayout layout);
+void SceneKeepForgetLocked(HostTexture &t);
 // me2-nx-deko (2026-11-06, me2_renut_color_handover): a destination whose content is elsewhere (a target's image or the
 // held one) gets it into its own texture now, for code that reads its texture directly (the final pass's FXAA / upscale).
 void HandOverMaterialiseLocked(HostTexture &dest);
@@ -341,12 +348,14 @@ bool TakeUtilityPassDrawnLocked();
 // me2-nx-deko (me2_renut_ui_tonemap_low): FXAA of a scene-scale target into a texture of exactly 'width' x 'height'.
 HostTexture *UiFxaaSurfaceLocked(uint32_t slot, plume::RenderFormat format, uint32_t width, uint32_t height,
                                  RenderScale scale);
-// DAO-NX (2026-12-28, renut_fsr_sharpness): the upscale of 'input' (its whole texture) by 'shader' (State's
+// DAO-NX (2026-12-28, renut_fsr_sharpness): the upscale of the texture in 'input_slot' (whole, input_width x input_height;
+// ME1-NX: the FXAA pass's output or the scene's own target) by 'shader' (State's
 // fsr_easu_ps, bicubic_ps or present_ps) into a texture of exactly 'width' x 'height', which RCAS then sharpens into the
 // final pass's target (draw.cpp UiUpscaleSurfaceLocked). Changes the command list's framebuffer, pipeline, viewport and
 // push constants; null when it cannot be drawn.
-HostTexture *UiUpscaleScratchLocked(const HostTexture *input, plume::RenderShader *shader, plume::RenderFormat format,
-                                    uint32_t width, uint32_t height, RenderScale scale);
+HostTexture *UiUpscaleScratchLocked(uint32_t input_slot, uint32_t input_width, uint32_t input_height,
+                                    plume::RenderShader *shader, plume::RenderFormat format, uint32_t width,
+                                    uint32_t height, RenderScale scale);
 // FillTextures' memos from before now are stale (the final pass started).
 void BumpTextureEpochLocked();
 

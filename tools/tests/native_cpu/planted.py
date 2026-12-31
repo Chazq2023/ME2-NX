@@ -9,8 +9,9 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), 
 ap = argparse.ArgumentParser()
 ap.add_argument('--image', default=os.path.join(ROOT, 'out/default_image.bin'))
 ap.add_argument('--seconds', type=float, default=25)
-ap.add_argument('--only', default='', help='one part: gc, purge, packer, objects, names, copies')
+ap.add_argument('--only', default='', help='one part: gc, purge, packer, objects, names, properties, copies')
 A = ap.parse_args()
+PROPS = 'me2nx_property_names.h'
 GC, PACK, NAMES, HOOKS = 'me2nx_gc_mark.h', 'me2nx_rect_packer.h', 'me2nx_object_names.h', 'me2nx_native_cpu.cpp'
 MISTAKES = (   # part, file, what is there, what is put in its place
     ('gc', GC, 'r.kind != 2 && (p->L8', '(p->L8'),
@@ -38,6 +39,11 @@ MISTAKES = (   # part, file, what is there, what is put in its place
     ('names', NAMES, 'number = v + 1;', 'number = v;'),
     ('names', NAMES, 'answer == kFound && plain)', 'answer == kFound)'),
     ('names', NAMES, 'if (uint32_t(k >> 32) == text) {', 'if (uint32_t(k)) {'),
+    ('properties', HOOKS, '8 * first, c.names.data()', '0, c.names.data()'),
+    ('properties', HOOKS, 'base + Load(base, out) + 8 * before', 'base + Load(base, out)'),
+    ('properties', PROPS, 'c.index != now.index || ', ''),
+    ('properties', PROPS, 'c.parent != now.parent || ', ''),
+    ('properties', PROPS, ' || c.count != now.count || c.hash != now.hash', ''),
     ('copies', HOOKS, 'to > from && to - from < bytes', 'false'),
     ('copies', HOOKS, 'to > from && to - from < bytes', 'to > from && to - from + 1 < bytes'),
     ('copies', HOOKS, 'At(base, from), bytes);', 'At(base, from), bytes & ~1u);'),

@@ -970,6 +970,8 @@ bool UpgradeToHdIcon(HostTexture &t, const TextureFetch &fetch) {
 void Retire(HostTexture &t) {
   ++g_texture_epoch;  // banjo-nx (CPU proposal 2)
   DepthHandOverForgetLocked(t);  // banjo-nx (2026-10-19, banjo_deko3d_depth_handover)
+  if (t.kept)
+    SceneKeepForgetLocked(t);  // ME1-NX (me2nx_renut_scene_keep)
   if (t.slot != UINT32_MAX && t.slot != kInvalidDescriptor)
     Video::FreeTextureSlotLocked(t.slot);
   t.slot = UINT32_MAX;
@@ -1070,7 +1072,7 @@ bool ReusableResolveTarget(const HostTexture &t) {
   // those, sampled uploads, arrays and cubes on their original lifetime path.
   return t.render_target && t.texture && t.view && t.dimension == TextureDimension::Tex2D &&
          !t.stacked && t.depth == 1 && t.host_format != kDepthResolveFormat && !t.words &&
-         !t.depth_framebuffer && !t.handed_from && !t.held && t.slot != UINT32_MAX && t.slot != kInvalidDescriptor;
+         !t.depth_framebuffer && !t.handed_from && !t.held && !t.kept && t.slot != UINT32_MAX && t.slot != kInvalidDescriptor;
 }
 
 std::unique_ptr<HostTexture> TakeResolveSpare(u32 va, const u32 desc[6], plume::RenderFormat format,
@@ -1611,6 +1613,8 @@ bool ReadOnlyLayout(plume::RenderTextureLayout layout) {
 }
 
 void TransitionTextureLocked(HostTexture *texture, plume::RenderTextureLayout layout) {
+  if (texture && (texture->kept || texture->kept_lost))
+    SceneKeepReadLocked(*texture, layout);  // ME1-NX (me2nx_renut_scene_keep)
   if (texture && (layout == plume::RenderTextureLayout::SHADER_READ ||
                   layout == plume::RenderTextureLayout::DEPTH_READ))
     texture->sampled_list = State().list_generation;  // 2026-11-21: renut_batched_uploads
@@ -2545,11 +2549,12 @@ HostTexture *UiFxaaSurfaceLocked(uint32_t slot, plume::RenderFormat format, uint
   return &t;
 }
 
-HostTexture *UiUpscaleScratchLocked(const HostTexture *input, plume::RenderShader *shader, plume::RenderFormat format,
-                                    uint32_t width, uint32_t height, RenderScale scale) {
+HostTexture *UiUpscaleScratchLocked(uint32_t input_slot, uint32_t input_width, uint32_t input_height,
+                                    plume::RenderShader *shader, plume::RenderFormat format, uint32_t width,
+                                    uint32_t height, RenderScale scale) {
   auto &s = State();
   plume::RenderCommandList *cmd = Video::CommandListLocked();
-  if (!cmd || !shader || !input || input->slot == kInvalidDescriptor || !width || !height)
+  if (!cmd || !shader || input_slot == kInvalidDescriptor || !input_width || !input_height || !width || !height)
     return nullptr;
   const bool easu = shader == s.fsr_easu_ps.get();
   const bool bilinear = shader == s.present_ps.get();
@@ -2602,12 +2607,12 @@ HostTexture *UiUpscaleScratchLocked(const HostTexture *input, plume::RenderShade
   cmd->setGraphicsDescriptorSet(s.sampler_set.get(), 1);
   UtilityPush push{};
   push.scale[0] = push.scale[1] = 1.0f;
-  push.texture_index = input->slot;
+  push.texture_index = input_slot;
   push.sampler_index = kLinearClampSamplerSlot;
   push.param0 = float(width);
   push.param1 = float(height);
   if (easu) {
-    const EasuPush constants{push, MakeEasuConstants(input->alloc_width, input->alloc_height, width, height)};
+    const EasuPush constants{push, MakeEasuConstants(input_width, input_height, width, height)};
     cmd->setGraphicsPushConstants(0, &constants, 0, sizeof(constants));
   } else {
     if (bilinear) {

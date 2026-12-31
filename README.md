@@ -38,12 +38,13 @@
 
 > [!WARNING]
 > **Early work in progress.** On a real Switch the game starts, plays and saves: the films, the main menu, character
-> creation, the opening scenes and the beginning of the first mission. Things to know:
-> - **Only the beginning has been played.** Nobody has finished the game on it yet; the rest of the campaign, docked play
+> creation, the first mission (Eden Prime) and the arrival at the Citadel. Things to know:
+> - **Only the first hours have been played.** Nobody has finished the game on it yet; the rest of the campaign, docked play
 >   and long sessions are untested.
-> - **Close to a locked 30 fps, not all the way.** In the last test (handheld, 540p upscaled to 720p, CPU 1326 / GPU
->   537 MHz, the [clock profile](#clock-profile)) the heaviest fights ran at 29 to 30 fps. Single frames still take longer
->   there, and saving or opening some menus pauses the game for a moment. **These figures are from a build with a
+> - **Close to a locked 30 fps, not all the way.** In the measured tests (handheld, 540p upscaled to 720p, CPU 1326 / GPU
+>   537 MHz, the [clock profile](#clock-profile)) the heaviest fights on Eden Prime ran at 29 to 30 fps. The Citadel is the
+>   heaviest place so far: it runs far better since v0.1.1, but fights there can still dip. Single frames take longer now
+>   and then, and saving or opening some menus pauses the game for a moment. **These figures are from a build with a
 >   recorded profile ([step 8](#8-for-smooth-fights-a-recorded-profile-recommended)); earlier builds without one fell to about
 >   20 fps there.**
 > - **The first start is not complete.** The game makes a few of its shaders itself while it runs, so no disc has them:
@@ -363,7 +364,9 @@ To have A and B by position too, put `input_p1_a = "B"` and `input_p1_b = "A"` i
 **L + R + −** opens the port's own options at any time: shadow quality, the render resolution for handheld and TV (upscaled
 with FSR), FXAA on or off, dynamic resolution (down to 480p handheld / 540p docked when a scene is heavy), an **audio boost**
 (Medium +6 dB or High +10 dB, for the handheld's speakers; a limiter turns the loudest moments down instead of letting them
-crackle) and a frame-rate counter. **Save** writes your choices to `sdmc:/switch/me2-nx/me2.toml`.
+crackle) and a frame-rate counter. **Save** writes your choices to `sdmc:/switch/me2-nx/me2.toml`. **Logging** writes what the
+game is busy with to `logs/` on the SD card, at most 20 MB a session: leave it off unless you are looking into a problem.
+**Full** adds which of the game's code is running (up to 11 MB, and a slightly lower frame rate) until you quit.
 
 ## FAQ
 
@@ -420,7 +423,7 @@ Any Switch that runs Atmosphère should work. Docked mode renders at a higher re
 | Films are black but can be heard, or menus have no text | Expected at the first start: do [step 7](#7-after-the-first-start-the-games-own-shaders-once). |
 | Black or missing graphics in the game | The shader files must come from the same build as `me2.nro` (step 6 copies them together). Then step 7 again. |
 | A DLC is missing in the game | Check that `sdmc:/switch/me2-nx/me2/0000000000000000/4D5307E8/` holds both `00000002/` and `Headers/00000002/`. |
-| Anything else | Put `log_to_file = true` in `sdmc:/switch/me2-nx/me2.toml`, make it happen again, and open an issue with the newest file from `sdmc:/switch/me2-nx/logs/` and your disc's media ID. After a crash, add `logs/rex/rex_crash.log`, which is always written. |
+| Anything else | Turn on **Logging** in the options (**L + R + −**, then Save), make it happen again, turn it off, and open an issue with the newest file from `sdmc:/switch/me2-nx/logs/` and your disc's media ID. After a crash, add `logs/rex/rex_crash.log`, which is always written. |
 
 ## Contributing
 

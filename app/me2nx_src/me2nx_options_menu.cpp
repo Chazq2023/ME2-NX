@@ -32,6 +32,10 @@
 // of clipped; audio/switch/switch_audio_system.cpp BoostLimiter). It applies at once on Save, in both modes, and is
 // saved like the others.
 //
+// 2026-12-31 (the user: "we should also add a yes/no toggle for logging in the L + R + minus menu"): a "Logging" row
+// (me2nx_logging.cpp): the log and its measurements begin or end at Save, and hold for the next starts. The frame counter
+// says LOG meanwhile. Eight rows: each is 40 high instead of 44, the window 700 of the screen's 720.
+//
 // The SDK's menus are recorded on the UI thread by Renut's overlay pump (app_integration.cpp, every 16 ms while one
 // exists) and drawn over the finished frame at Present; everything here runs on the UI thread.
 #include "me2nx_options_menu.h"
@@ -67,6 +71,7 @@
 #include <imgui.h>
 
 #include "me2nx_frame_diag.h"
+#include "me2nx_logging.h"
 #include "me/sa2_render_mode.h"
 #include "renut_engine/gpu/banjo_renut_tuning.h"
 
@@ -133,6 +138,8 @@ struct Choices {
   bool dynamic = false;    // me2nx_dynamic_resolution
   bool fxaa = true;        // me2_renut_fxaa
   int32_t boost_db = 0;    // audio_boost_db
+  bool logging = false;    // me2nx_logging
+  bool detailed = false;   // with the stacks: this session only
 
   static Choices Current() {
     Choices c;
@@ -143,6 +150,8 @@ struct Choices {
     c.dynamic = REXCVAR_GET(me2nx_dynamic_resolution);
     c.fxaa = REXCVAR_GET(me2_renut_fxaa);
     c.boost_db = int32_t(std::lround(REXCVAR_GET(audio_boost_db)));
+    c.logging = me2nx::logging::On();
+    c.detailed = me2nx::logging::Detailed();
     return c;
   }
 
@@ -156,6 +165,7 @@ struct Choices {
         {"me2nx_dynamic_resolution", dynamic ? "true" : "false"},
         {"me2_renut_fxaa", fxaa ? "true" : "false"},
         {"audio_boost_db", fmt::format("{:.1f}", double(boost_db))},
+        {"me2nx_logging", logging ? "true" : "false"},
     };
   }
 };
@@ -286,6 +296,11 @@ class FrameCounterDialog final : public rex::ui::ImGuiDialog {
         ImGui::SameLine();
         ImGui::Text(" %dp", int(height));
       }
+      // A log is being written to the SD card.
+      if (me2nx::logging::On()) {
+        ImGui::SameLine();
+        ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.35f, 1.0f), me2nx::logging::Detailed() ? " LOG+" : " LOG");
+      }
     } else {
       ImGui::TextUnformatted("-- fps");
     }
@@ -325,7 +340,7 @@ class OptionsDialog final : public rex::ui::ImGuiDialog {
     ImFont* const font = LargeFont(io);
     ImFont* const small_font = SmallFont(io);
     const float unit = io.DisplaySize.y / 720.0f;
-    const ImVec2 window_size(920.0f * unit, 650.0f * unit);  // seven rows and the help text above Save
+    const ImVec2 window_size(920.0f * unit, 700.0f * unit);  // eight rows and the help text above Save
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always,
                             ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(window_size);
@@ -333,12 +348,13 @@ class OptionsDialog final : public rex::ui::ImGuiDialog {
       ImGui::SetNextWindowFocus();
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.07f, 0.05f, 0.04f, 0.94f));
     ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.55f, 0.18f, 0.14f, 1.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(28.0f * unit, 22.0f * unit));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(28.0f * unit, 18.0f * unit));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 10.0f * unit);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 2.0f * unit);
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 8.0f * unit);
-    // 7 high: seven rows of 44 + 2 x 7 from y 74 end at 480; three lines of help text end near 554, Save starts at 568.
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(12.0f * unit, 7.0f * unit));
+    // 6 high: eight rows of 40 + 2 x 6 from y 67 end at 483; four lines of help text and an error end near 611, Save
+    // starts at 626.
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(12.0f * unit, 6.0f * unit));
     ImGui::Begin("##me2nx-options", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
                      ImGuiWindowFlags_NoScrollWithMouse);
@@ -352,7 +368,7 @@ class OptionsDialog final : public rex::ui::ImGuiDialog {
     ImGui::Spacing();
 
     const float label_width = 330.0f * unit;  // "Resolution handheld" is ~276 px at 30 px
-    const ImVec2 button(118.0f * unit, 44.0f * unit);  // 44 high: seven rows, the help text and Save fit in 650
+    const ImVec2 button(118.0f * unit, 40.0f * unit);  // 40 high: eight rows, the help text and Save fit in 700
 
     Row("Shadows", label_width);
     Choice("Normal##shadow", choices_.shadow == 0, ImVec2(170.0f * unit, button.y), [&] { choices_.shadow = 0; });
@@ -397,6 +413,16 @@ class OptionsDialog final : public rex::ui::ImGuiDialog {
     ImGui::SameLine();
     Choice("Shown##fps", choices_.fps, button, [&] { choices_.fps = true; });
 
+    Row("Logging", label_width);
+    Choice("Off##logging", !choices_.logging, button, [&] { choices_.logging = choices_.detailed = false; });
+    ImGui::SameLine();
+    Choice("On##logging", choices_.logging && !choices_.detailed, button, [&] {
+      choices_.logging = true;
+      choices_.detailed = false;
+    });
+    ImGui::SameLine();
+    Choice("Full##logging", choices_.detailed, button, [&] { choices_.logging = choices_.detailed = true; });
+
     ImGui::Spacing();
     PushFont(small_font);
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.7f, 0.66f, 0.6f, 1.0f));
@@ -404,7 +430,8 @@ class OptionsDialog final : public rex::ui::ImGuiDialog {
     ImGui::TextUnformatted(
         "FXAA off: a little faster and sharper, with more jagged edges. Dynamic resolution drops to 480p handheld / "
         "540p TV only while the GPU cannot keep 30 fps. Audio boost: Medium +6 dB, High +10 dB; the loudest moments "
-        "are turned down a little instead of crackling.");
+        "are turned down a little instead of crackling. Logging: notes on the SD card (logs) for "
+        "looking into a problem; Full adds up to 11 MB, until the game ends.");
     ImGui::PopTextWrapPos();
     ImGui::PopStyleColor();
     if (!error_.empty())
@@ -412,9 +439,9 @@ class OptionsDialog final : public rex::ui::ImGuiDialog {
     PopFont(small_font);
 
     // Save and Close at the bottom right.
-    const ImVec2 action(170.0f * unit, 60.0f * unit);
+    const ImVec2 action(170.0f * unit, 56.0f * unit);
     ImGui::SetCursorPos(ImVec2(window_size.x - 28.0f * unit - action.x * 2.0f - 12.0f * unit,
-                               window_size.y - 22.0f * unit - action.y));
+                               window_size.y - 18.0f * unit - action.y));
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.55f, 0.16f, 0.12f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.7f, 0.22f, 0.16f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.8f, 0.28f, 0.2f, 1.0f));
@@ -472,6 +499,12 @@ class OptionsDialog final : public rex::ui::ImGuiDialog {
   // Applies the choices and writes them into the configuration file; false (and the reason shown) when the file could
   // not be written: the choices still apply for this session.
   bool Save() {
+    std::string log_error;
+    if (!me2nx::logging::Set(choices_.logging, choices_.detailed, log_error)) {
+      choices_.logging = choices_.detailed = false;
+      error_ = "no log: " + log_error;
+      return false;
+    }
     const auto entries = choices_.Entries();
     for (const auto& [key, value] : entries) {
       if (!rex::cvar::SetFlagByName(key, value))
@@ -487,10 +520,10 @@ class OptionsDialog final : public rex::ui::ImGuiDialog {
       if (boost.db == choices_.boost_db)
         boost_name = boost.name;
     REXLOG_INFO("[me2nx-options] saved: shadows {}, handheld {}p, TV {}p, FXAA {}, dynamic resolution {}, audio boost {}, "
-                "frame rate {}; {}",
+                "frame rate {}, logging {}; {}",
                 choices_.shadow ? "low" : "normal", choices_.handheld, choices_.docked, choices_.fxaa ? "on" : "off",
                 choices_.dynamic ? "on" : "off", boost_name, choices_.fps ? "shown" : "hidden",
-                written ? "written to " + g_config_path.string() : "NOT written: " + error);
+                choices_.detailed ? "full" : choices_.logging ? "on" : "off", written ? "written to " + g_config_path.string() : "NOT written: " + error);
     error_ = written ? std::string() : error;
     return written;
   }

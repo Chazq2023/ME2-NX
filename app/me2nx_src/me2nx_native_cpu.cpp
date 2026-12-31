@@ -10,6 +10,7 @@
 //   a font texture. me2nx_rect_packer.h. (Run 12: 13 to 17 ms.)
 // - sub_82210970, 30 ms: the next object of a class among all 64,000, when a script asks. me2nx_object_names.h.
 // - sub_82389648, 27 ms in one frame of a dialogue: the number of a name. me2nx_object_names.h.
+// - sub_8244BD40, 2 ms of every frame while a weapon fires: the names of a class's properties. me2nx_property_names.h.
 //
 // And what every thread does all the time: sub_82AC4AF0, sub_82AC5400 and sub_82AC4A50 are the game's memcpy, memmove and
 // memset. The profile of run 16 has the first as the most executed function of the game (8.5 % of all that was counted),
@@ -35,6 +36,7 @@
 
 #include "me2nx_gc_mark.h"
 #include "me2nx_object_names.h"
+#include "me2nx_property_names.h"
 #include "me2nx_rect_packer.h"
 #include "me2nx_tick.h"
 #include "renut_engine/gpu/banjo_renut_tuning.h"  // StartLongLivedThread
@@ -55,7 +57,8 @@ REXCVAR_DEFINE_BOOL(me2nx_native_glyph_packer, true, "ME2/CPU",
                     "The search for a glyph's place in a font texture natively; off = the game's own code")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(me2nx_native_lookups, true, "ME2/CPU",
-                    "The game's searches for objects of a class and for names natively; off = the game's own code")
+                    "The game's searches for objects of a class, for names and for a class's properties natively; off = the "
+                    "game's own code")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 REX_EXTERN(__imp__sub_82B5FE38);  // the packer's search
@@ -73,6 +76,8 @@ REX_EXTERN(__imp__sub_8230B728);  // UObject::ConditionalBeginDestroy
 REX_EXTERN(__imp__sub_822FE7B0);  // after a full purge
 REX_EXTERN(__imp__sub_82210970);  // the next object of a class
 REX_EXTERN(__imp__sub_82389648);  // FName::Init
+REX_EXTERN(__imp__sub_8244BD40);  // the names of an object's properties that can be animated
+REX_EXTERN(__imp__sub_82210298);  // FArray::Add(count, bytes, align): the first new element's index
 
 namespace {
 
@@ -477,6 +482,35 @@ REX_HOOK_RAW(sub_82389648) {
     }
   }
   __imp__sub_82389648(ctx, base);
+}
+
+// void (UObject* object, TArray<FName>* out) [sub_8244BD40]: the names are added to `out`. The game's thread's.
+static me2nx::PropertyNames g_properties;
+REX_HOOK_RAW(sub_8244BD40) {
+  static bool g_wrong = false;
+  const uint32_t object = ctx.r3.u32, out = ctx.r4.u32, type = Load(base, object + 52);
+  if (!REXCVAR_GET(me2nx_native_lookups) || g_wrong || !type || !me2nx::tick::Inside(&ctx)) {
+    __imp__sub_8244BD40(ctx, base);
+    return;
+  }
+  me2nx::PropertyNames::Class& c = g_properties.Of(base, type);
+  if (!c.known || ++c.uses % me2nx::PropertyNames::kCheck == 0) {
+    const uint32_t before = Load(base, out + 4);
+    __imp__sub_8244BD40(ctx, base);
+    const uint32_t after = Load(base, out + 4);
+    me2nx::PropertyNames::Names names(after - before);
+    if (!names.empty()) std::memcpy(names.data(), base + Load(base, out) + 8 * before, 8 * names.size());
+    if (c.known && names != c.names) {
+      g_wrong = true;
+      REXLOG_WARN("[native-cpu] the properties of class {:08X} are {} names, not the {} kept: the game's own code from here on",
+                  type, names.size(), c.names.size());
+    }
+    c.names = std::move(names), c.known = true;
+    return;
+  }
+  if (c.names.empty()) return;
+  const uint32_t first = Call(__imp__sub_82210298, ctx, base, out, c.names.size(), 8, 8);
+  std::memcpy(base + Load(base, out) + 8 * first, c.names.data(), 8 * c.names.size());
 }
 
 // ---- copies ----

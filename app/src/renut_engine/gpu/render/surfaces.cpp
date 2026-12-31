@@ -381,6 +381,8 @@ void RetireTarget(HostSurface &surface) {
   // me2-nx-deko (2026-11-06, me2_renut_color_handover): colour targets hand their image over too.
   if (surface.handed)
     DepthHandOverBeforeRetireLocked(&surface);  // banjo-nx (2026-10-19, banjo_deko3d_depth_handover)
+  if (surface.keeps)
+    SceneKeepBeforeRetireLocked(&surface);  // ME1-NX (me2nx_renut_scene_keep)
   FreeDepthViews(surface.handover_views);
   surface.stencil_used = false;
   ++g_surface_epoch;
@@ -1038,6 +1040,8 @@ uint32_t SurfaceStencilSlotLocked(HostSurface *surface) {
 }
 
 void TransitionSurfaceLocked(HostSurface *surface, plume::RenderTextureLayout layout) {
+  if (surface && surface->keeps)
+    SceneKeepTouchedLocked(surface, layout);  // ME1-NX (me2nx_renut_scene_keep)
   if (!surface || !surface->texture || surface->layout == layout)
     return;
   // banjo-nx (2026-10-19, banjo_deko3d_barrier_lean): from one read layout to another: no barrier (textures.cpp).

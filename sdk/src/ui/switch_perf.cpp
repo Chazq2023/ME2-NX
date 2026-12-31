@@ -40,12 +40,14 @@
  */
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <cinttypes>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <new>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -55,6 +57,7 @@
 #include "rex/ui/switch_apm.h"
 #include "rex/ui/switch_saltynx.h"
 #include "rex/ui/switch_sysclk.h"
+#include "switch_stack_tree.h"
 
 #include <string_view>
 
@@ -120,6 +123,8 @@ constexpr u64 kStartDelayNs = 8000000000ULL;
 // me2-nx-deko (2026-11-01): 1 << 15 with 24-frame stacks (about the memory of 1 << 16 with 10): two focused threads at
 // 1 kHz are 20,000 samples in a 10 s report.
 constexpr size_t kMaxSamples = 1 << 16;
+constexpr size_t kPieceSamples = 1 << 14;  // ME1-NX (2026-12-31): a recording's piece, kPieceSeconds of three threads
+constexpr u64 kPieceSeconds = 5;
 // me2-nx-deko (2026-11-01): 24 (was 10): UE3's render thread draws ~20 frames below its loop; with 10 the subsystem a
 // draw belongs to (Umbra, the light passes, the base pass) was cut off.
 constexpr size_t kFrames = 48;  // ME1-NX (2026-12-30): was 24; Unreal's script calls nest deeper
@@ -138,17 +143,19 @@ struct Slot {
   u64 last_ticks = 0;
   bool busy = true;
   double cpu = 0.0;
-  bool focus = false;  // me2-nx-deko (2026-10-31): among the switch_profile_stacks_top busiest threads
+  std::atomic<bool> focus{false};  // me2-nx-deko (2026-10-31): among the switch_profile_stacks_top busiest threads
 };
 Slot g_slots[kMaxThreads];
 // ME1-NX (2026-12-30): switch_profile_hitches_only. Run 11: the full report took 1-2 s every 10 s, in which no stack is
 // sampled (6 of 26 stutters without one), and rewriting rex_stacks.log each minute held the whole game for 300-390 ms.
 bool g_hitches_only = false;
 int g_stacks_top = 0;  // switch_profile_stacks_top, read once at the start of sampling
+// ME1-NX (2026-12-31): RexSwitchPerfRecordStacks, the stack sampler begun and ended while the game runs.
+std::atomic<bool> g_record{false};
 // me2-nx-deko (2026-11-07): switch_profile_stacks_always, name substrings of threads always in the focus set (a thread
 // that stalls by waiting uses no CPU and never made the busiest list), and how many threads the set holds.
 std::vector<std::string> g_stacks_always;
-size_t g_focus_count = 0;
+std::atomic<size_t> g_focus_count{0};
 // Exclusive core for the hottest guest thread (the game's main thread): -1 = off. See ApplyExclusiveCore.
 std::atomic<int> g_exclusive_core{-1};
 std::atomic<bool> g_light_core{false};
@@ -180,6 +187,7 @@ WindowHitch g_gcs[kMaxHitches];
 std::atomic<u32> g_num_gcs{0};
 Sample* g_samples = nullptr;  // kMaxSamples of them, only when the sampler is on
 size_t g_sample_count = 0;
+size_t g_sample_room = kMaxSamples;
 
 std::atomic<u64> g_counters[kCounterCount];
 
@@ -457,6 +465,8 @@ double g_window_fps = 0.0;
 u64 g_stack_agg_dropped = 0;
 u64 g_stack_agg_written = 0;
 constexpr size_t kStackAggMax = 30000;  // ME1-NX (2026-12-30): was 80000; the file is written whole each time
+// ME1-NX (2026-12-31): the smooth stretches filled it before the slow one came; the rest is for those (band 0).
+constexpr size_t kStackAggSmooth = 12000;
 
 void StackAggAdd(const std::vector<Sample>& samples, double fps, u64 now_ticks, u64 tick_freq) {
   const int band = fps < 28.0 ? 0 : (fps < 32.0 ? 1 : 2);
@@ -466,7 +476,7 @@ void StackAggAdd(const std::vector<Sample>& samples, double fps, u64 now_ticks, 
     for (size_t j = 0; j < kFrames && m.frames[j]; ++j) key = (key ^ m.frames[j]) * 0x100000001B3ull;
     auto it = g_stack_agg.find(key);
     if (it == g_stack_agg.end()) {
-      if (g_stack_agg.size() >= kStackAggMax) {
+      if (g_stack_agg.size() >= (band == 0 ? kStackAggMax : kStackAggSmooth)) {
         ++g_stack_agg_dropped;
         continue;
       }
@@ -512,22 +522,23 @@ void StackAggAdd(const std::vector<Sample>& samples, double fps, u64 now_ticks, 
  * kHitchFileBytes a session.
  */
 constexpr u64 kHitchFileBytes = 12ull << 20;
+constexpr u64 kHitchFileBytesRecorded = 3ull << 20;  // ME1-NX (2026-12-31): beside the trees
 u64 g_hitch_bytes = 0;
 u32 g_hitch_number = 0;
 
-void HitchSamples(const std::vector<Sample>& samples, u64 tick_freq) {
-  const u32 n = std::min<u32>(g_num_hitches.load(), kMaxHitches);
-  if (!n || samples.empty() || g_hitch_bytes >= kHitchFileBytes) return;
+void HitchSamples(const WindowHitch* hitches, u32 n, const Sample* samples, size_t sample_count, u64 tick_freq,
+                  u64 most_bytes) {
+  if (!n || !sample_count || g_hitch_bytes >= most_bytes) return;
   const std::string path = std::string(RexSwitchLogDir()) + "rex_hitches.log";
   FILE* f = std::fopen(path.c_str(), g_hitch_number ? "a" : "w");
   if (!f) return;
   std::setvbuf(f, nullptr, _IOFBF, 256 * 1024);
   std::vector<const Sample*> order;
   for (u32 w = 0; w < n; ++w) {
-    const WindowHitch& h = g_hitches[w];
+    const WindowHitch& h = hitches[w];
     order.clear();
-    for (const Sample& s : samples)
-      if (s.tick >= h.start && s.tick <= h.end) order.push_back(&s);
+    for (const Sample* s = samples; s != samples + sample_count; ++s)
+      if (s->tick >= h.start && s->tick <= h.end) order.push_back(s);
     std::sort(order.begin(), order.end(), [](const Sample* a, const Sample* b) {
       return a->slot != b->slot ? a->slot < b->slot : a->tick < b->tick;
     });
@@ -550,6 +561,82 @@ void HitchSamples(const std::vector<Sample>& samples, u64 tick_freq) {
   std::fclose(f);
 }
 
+/*
+ * ME1-NX (2026-12-31): a recording (RexSwitchPerfRecordStacks) goes on while it is written. The sampler fills one buffer
+ * while a thread of the lowest priority, in what the game leaves free, makes the other one into trees (switch_stack_tree.h):
+ * <log dir>/rex_trees.bin, a record every kPieceSeconds, ~1 MB a minute, kTreeFileBytes at most. The report has the lines
+ * about the whole program only.
+ */
+constexpr u64 kTreeFileBytes = 8ull << 20;
+struct Recorder {
+  struct Piece {
+    const Sample* samples = nullptr;
+    size_t count = 0;
+    u64 end = 0;
+    bool begins = false;  // nothing recorded yet: from here on
+  } piece;
+  std::atomic<bool> busy{false};  // the piece is the writer's
+  LEvent wake;
+  Thread thread;
+  bool started = false;
+  Sample* buffers[2] = {};
+  int filling = 0;
+  // The writer's:
+  bool begun = false;
+  u64 since = 0, start = 0, bytes = 0;
+  u32 next_hitch = 0;
+  u64 counters[kCounterCount] = {};
+};
+Recorder g_recorder;
+const Recorder::Piece* g_piece = nullptr;  // the writer's while it reports
+
+void WriteTrees(const Recorder::Piece& piece, u64 tick_freq) {
+  Recorder& r = g_recorder;
+  if (r.bytes >= kTreeFileBytes) return;
+  using rex::perf::StackTree;
+  static StackTree tree;
+  static std::vector<uint8_t> out;
+  out.clear();
+  u32 threads = 0;
+  StackTree::Put(out, 0x314B5453u);  // "STK1"
+  StackTree::Put(out, 0u);           // the length, below
+  StackTree::Put(out, float(double(r.since - r.start) / double(tick_freq)));
+  StackTree::Put(out, float(double(piece.end - r.since) / double(tick_freq)));
+  StackTree::Put(out, float(g_window_fps));
+  StackTree::Put(out, 0u);  // how many threads, below
+  std::array<u32, kMaxThreads> count{};
+  for (size_t i = 0; i < piece.count; ++i) ++count[piece.samples[i].slot];
+  for (size_t slot = 0; slot < kMaxThreads; ++slot) {
+    if (!count[slot]) continue;
+    ++threads;
+    tree.Begin();
+    const auto offset = [](u64 a) { return InText(a) ? u32(a - g_base) : 0u; };
+    for (size_t i = 0; i < piece.count; ++i) {
+      const Sample& m = piece.samples[i];
+      if (m.slot != slot) continue;
+      u32 frames[kFrames];
+      size_t depth = 0;
+      for (; depth < kFrames && m.frames[depth]; ++depth) frames[depth] = offset(m.frames[depth]);
+      tree.Add(offset(m.pc), frames, depth);
+    }
+    char name[32] = {};
+    std::snprintf(name, sizeof(name), "%s", g_slots[slot].name[0] ? g_slots[slot].name : "?");
+    out.insert(out.end(), name, name + sizeof(name));
+    StackTree::Put(out, float(g_slots[slot].cpu));
+    tree.Write(out);
+  }
+  const u32 length = u32(out.size()) - 8;
+  std::memcpy(&out[4], &length, 4);
+  std::memcpy(&out[20], &threads, 4);
+  const std::string path = std::string(RexSwitchLogDir()) + "rex_trees.bin";
+  if (FILE* f = std::fopen(path.c_str(), r.bytes ? "ab" : "wb")) {
+    std::setvbuf(f, nullptr, _IONBF, 0);  // one write
+    r.bytes += std::fwrite(out.data(), 1, out.size(), f);
+    std::fclose(f);
+  }
+}
+
+// With g_piece set, that piece of a recording; otherwise what is in g_samples.
 void Report(u64 elapsed_ticks, u64 tick_freq, u64 counters_last[kCounterCount],
             const char* mode) {
   const double seconds = double(elapsed_ticks) / double(tick_freq);
@@ -598,16 +685,18 @@ void Report(u64 elapsed_ticks, u64 tick_freq, u64 counters_last[kCounterCount],
     for (size_t k = 0; k < order.size() && k < size_t(g_stacks_top); ++k) g_slots[order[k]].focus = true;
     for (size_t i : order) {
       for (const std::string& want : g_stacks_always) {
-        if (!want.empty() && std::strstr(g_slots[i].name, want.c_str())) g_slots[i].focus = true;
+        // ME1-NX (2026-12-31): not one that does nothing (three threads start at the engine's drawing, one of them draws).
+        if (!want.empty() && std::strstr(g_slots[i].name, want.c_str()) && g_slots[i].cpu >= 2.0) g_slots[i].focus = true;
       }
     }
-    g_focus_count = 0;
-    for (const auto& s : g_slots) g_focus_count += s.focus ? 1 : 0;
+    size_t count = 0;
+    for (const auto& s : g_slots) count += s.focus ? 1 : 0;
+    g_focus_count = count;
   }
 
   FILE* f = std::fopen(ReportPath().c_str(), "a");
   if (!f) {
-    g_sample_count = 0;
+    if (!g_piece) g_sample_count = 0;
     return;
   }
 
@@ -634,7 +723,7 @@ void Report(u64 elapsed_ticks, u64 tick_freq, u64 counters_last[kCounterCount],
                double(counters_now[17] - counters_last[17]) / seconds,
                double(counters_now[18] - counters_last[18]) / seconds,
                RexGmCommittedBytes() >> 20, RexGmMappedBytes() >> 20,
-               (u64)lim_used, (u64)lim_cap, (u64)proc_used, (u64)proc_total, g_sample_count,
+               (u64)lim_used, (u64)lim_cap, (u64)proc_used, (u64)proc_total, g_piece ? g_piece->count : g_sample_count,
                 (RexGmProtectionMode() == 1   ? "permissions (readable pages)"
                  : RexGmProtectionMode() == 2 ? "unmapping (every read faults)"
                                               : "untested"),
@@ -804,6 +893,32 @@ void Report(u64 elapsed_ticks, u64 tick_freq, u64 counters_last[kCounterCount],
     counters_last[i] = counters_now[i];
   }
 
+  if (g_piece) {
+    // The long frames that ended in the piece; one after it is the next piece's.
+    static std::vector<WindowHitch> long_frames;
+    long_frames.clear();
+    const u32 all = g_num_hitches.load(std::memory_order_acquire);
+    u32& next = g_recorder.next_hitch;
+    if (g_piece->begins) next = all;
+    if (all - next > kMaxHitches) next = all - kMaxHitches;
+    for (; next != all && g_hitches[next % kMaxHitches].end <= g_piece->end; ++next)
+      long_frames.push_back(g_hitches[next % kMaxHitches]);
+    HitchSamples(long_frames.data(), u32(long_frames.size()), g_piece->samples, g_piece->count, tick_freq,
+                 kHitchFileBytesRecorded);
+    for (size_t i : order) {  // who can take the CPU from whom
+      if (g_slots[i].cpu < 1.0) continue;
+      s32 priority = -1, preferred = -1;
+      u64 mask = 0;
+      svcGetThreadPriority(&priority, g_slots[i].handle.load());
+      svcGetThreadCoreMask(&preferred, &mask, g_slots[i].handle.load());
+      std::fprintf(f, "     \"%s\": CPU %.1f%%, priority 0x%X, core %d, mask 0x%llX\n",
+                   g_slots[i].name[0] ? g_slots[i].name : "?", g_slots[i].cpu, unsigned(priority), int(preferred),
+                   (unsigned long long)mask);
+    }
+    std::fputc('\n', f);
+    std::fclose(f);
+    return;
+  }
   std::vector<Sample> samples(g_samples, g_samples + g_sample_count);
   g_sample_count = 0;
   // me2-nx-deko (2026-11-01): the session's folded stacks (rex_stacks.log).
@@ -877,7 +992,8 @@ void Report(u64 elapsed_ticks, u64 tick_freq, u64 counters_last[kCounterCount],
       }
     }
   };
-  HitchSamples(samples, tick_freq);
+  HitchSamples(g_hitches, std::min<u32>(g_num_hitches.load(), kMaxHitches), samples.data(), samples.size(), tick_freq,
+               kHitchFileBytes);
   if (g_hitches_only) {
     g_num_hitches.store(0);
     g_num_gcs.store(0);
@@ -1128,6 +1244,75 @@ FpcrCost MeasureFpcrCost(u64 tick_freq) {
   return {loop(1) - empty, loop(2) - empty, loop(3) - empty};
 }
 
+// The recording's writer.
+void RecorderMain(void*) {
+  Recorder& r = g_recorder;
+  const u64 tick_freq = armGetSystemTickFreq();
+  while (true) {
+    leventWait(&r.wake, UINT64_MAX);
+    if (!r.busy.load(std::memory_order_acquire)) continue;
+    g_piece = &r.piece;
+    if (r.piece.begins) {
+      if (!r.begun) {
+        r.begun = true;
+        r.start = r.piece.end;
+        RexSwitchEnsureLogDir();
+        if (FILE* f = std::fopen(ReportPath().c_str(), "w")) {
+          std::fprintf(f, "image 0x%016" PRIx64 ", code up to 0x%016" PRIx64 "\n\nStack sampling: active (1 ms), the stacks in "
+                       "rex_trees.bin\n", g_base, g_text_hi);
+          std::fclose(f);
+        }
+      }
+      for (unsigned i = 0; i < kCounterCount; ++i) r.counters[i] = g_counters[i].load(std::memory_order_relaxed);
+      Report(1, tick_freq, r.counters, "startup");
+    } else {
+      Report(std::max<u64>(r.piece.end - r.since, 1), tick_freq, r.counters, "recording");
+      WriteTrees(r.piece, tick_freq);
+    }
+    r.since = r.piece.end;
+    g_piece = nullptr;
+    r.busy.store(false, std::memory_order_release);
+  }
+}
+
+// Gives the writer what was sampled so far. False while it is still at the piece before.
+bool HandOver(u64 now, bool begins) {
+  Recorder& r = g_recorder;
+  if (r.busy.load(std::memory_order_acquire)) return false;
+  r.piece.samples = g_samples;
+  r.piece.count = begins ? 0 : g_sample_count;
+  r.piece.end = now;
+  r.piece.begins = begins;
+  r.filling ^= 1;
+  g_samples = r.buffers[r.filling];
+  g_sample_count = 0;
+  r.busy.store(true, std::memory_order_release);
+  leventSignal(&r.wake);
+  return true;
+}
+
+bool StartRecorder() {
+  Recorder& r = g_recorder;
+  for (Sample*& b : r.buffers)
+    if (!b && !(b = new (std::nothrow) Sample[kPieceSamples])) return false;
+  if (!r.started) {
+    leventInit(&r.wake, false, true);
+    // 0x3F: below everything of the game's. Without the right to it, the lowest a game may have.
+    if (R_FAILED(__real_threadCreate(&r.thread, RecorderMain, nullptr, nullptr, 0x20000, 0x3F, -2)) &&
+        R_FAILED(__real_threadCreate(&r.thread, RecorderMain, nullptr, nullptr, 0x20000, 0x3B, -2)))
+      return false;
+    if (R_FAILED(threadStart(&r.thread))) {
+      __real_threadClose(&r.thread);
+      return false;
+    }
+    r.started = true;
+  }
+  g_samples = r.buffers[r.filling];
+  g_sample_room = kPieceSamples;
+  g_sample_count = 0;
+  return true;
+}
+
 void ProfilerMain(void*) {
   const u64 tick_freq = armGetSystemTickFreq();
 
@@ -1174,10 +1359,13 @@ void ProfilerMain(void*) {
   // sa2-nx (2026-10-08): the report file only with the title's cvar switch_profile_report on (read by name like the
   // one above; a title without it keeps the report). Off, nothing is written to logs/rex/ and nothing is sampled; the
   // overlay's FPS and resolution keep going.
-  const bool report = rex::cvar::GetFlagByName("switch_profile_report") != "false";
+  bool report = rex::cvar::GetFlagByName("switch_profile_report") != "false";
   {
     const std::string top = rex::cvar::GetFlagByName("switch_profile_stacks_top");
     g_stacks_top = std::max(0, std::min(16, std::atoi(top.c_str())));
+  }
+  const auto read_always = [] {
+    g_stacks_always.clear();
     const std::string always = rex::cvar::GetFlagByName("switch_profile_stacks_always");
     for (size_t start = 0; start <= always.size();) {
       size_t end = always.find(',', start);
@@ -1188,7 +1376,8 @@ void ProfilerMain(void*) {
       if (!item.empty()) g_stacks_always.push_back(item);
       start = end + 1;
     }
-  }
+  };
+  read_always();
   g_hitches_only = rex::cvar::GetFlagByName("switch_profile_hitches_only") == "true";
   if (sample_stacks) {
     g_samples = new (std::nothrow) Sample[kMaxSamples];
@@ -1211,18 +1400,21 @@ void ProfilerMain(void*) {
   for (unsigned i = 0; i < kCounterCount; ++i) {
     counters_last[i] = g_counters[i].load(std::memory_order_relaxed);
   }
-  if (report) RexSwitchEnsureLogDir();
-  if (FILE* f = report ? std::fopen(ReportPath().c_str(), "w") : nullptr) {
-    std::fprintf(f, "image 0x%016" PRIx64 ", code up to 0x%016" PRIx64 "\n\n", g_base,
-                 g_text_hi);
-    std::fprintf(f, "Stack sampling: %s\n", sample_stacks ? "active (1 ms)" : "disabled");
-    const FpcrCost fpcr = MeasureFpcrCost(tick_freq);
-    std::fprintf(f,
-                 "FPCR on this CPU (per access, loop overhead taken off): read %.1f ns, write of the same value "
-                 "%.1f ns, write that toggles the flush mode %.1f ns (one cycle is 0.98 ns at 1020 MHz)\n",
-                 fpcr.read_ns, fpcr.write_same_ns, fpcr.write_toggle_ns);
-    std::fclose(f);
-  }
+  const auto begin_report = [&] {
+    RexSwitchEnsureLogDir();
+    if (FILE* f = std::fopen(ReportPath().c_str(), "w")) {
+      std::fprintf(f, "image 0x%016" PRIx64 ", code up to 0x%016" PRIx64 "\n\n", g_base,
+                   g_text_hi);
+      std::fprintf(f, "Stack sampling: %s\n", sample_stacks ? "active (1 ms)" : "disabled");
+      const FpcrCost fpcr = MeasureFpcrCost(tick_freq);
+      std::fprintf(f,
+                   "FPCR on this CPU (per access, loop overhead taken off): read %.1f ns, write of the same value "
+                   "%.1f ns, write that toggles the flush mode %.1f ns (one cycle is 0.98 ns at 1020 MHz)\n",
+                   fpcr.read_ns, fpcr.write_same_ns, fpcr.write_toggle_ns);
+      std::fclose(f);
+    }
+  };
+  if (report) begin_report();
 
   // The console overlays read from SaltyNX's shared memory. That is already running from second
   // zero (see the warm-up loop above); only the normal loop continues here.
@@ -1235,8 +1427,29 @@ void ProfilerMain(void*) {
 
   size_t rr = 0;
   size_t mode_index = 0;
+  const bool configured = sample_stacks;  // the configuration has it on: the title's switch changes nothing
+  u64 piece_end = 0;                      // when a recording's piece is to be written
   while (true) {
     __real_svcSleepThread(sample_stacks ? kSampleIntervalNs : kPassiveIntervalNs);
+
+    // ME1-NX (2026-12-31): begun or ended by the title (RexSwitchPerfRecordStacks): the busiest thread and the game's own,
+    // whole stacks, not only those of the stutters.
+    if (const bool record = g_record.load(std::memory_order_acquire); !configured && record != sample_stacks) {
+      if (record && !g_recorder.started && !StartRecorder()) {
+        g_record.store(false, std::memory_order_release);
+      } else if (!g_recorder.busy.load(std::memory_order_acquire)) {  // else in the next round
+        const u64 now = armGetSystemTick();
+        if (record) {
+          read_always();  // the title may have named them just now
+          g_stacks_top = std::max(g_stacks_top, 1);
+          piece_end = now + tick_freq;  // the first one is short: from it on it is known which threads to look at
+        }
+        HandOver(now, record);
+        sample_stacks = record;
+      }
+    } else if (!configured && record) {
+      if (const u64 now = armGetSystemTick(); now >= piece_end && HandOver(now, false)) piece_end = now + kPieceSeconds * tick_freq;
+    }
 
     // me2-nx-deko (2026-10-31, switch_profile_stacks_top): with a focus set (the busiest threads of the last report)
     // every one of them is sampled at each tick; before the first report (no set yet), and without it, one thread of all
@@ -1259,7 +1472,7 @@ void ProfilerMain(void*) {
       }
       ThreadContext ctx;
       const Result rc = svcGetThreadContext3(&ctx, h);
-      if (R_SUCCEEDED(rc) && g_sample_count < kMaxSamples) {
+      if (R_SUCCEEDED(rc) && g_sample_count < g_sample_room) {
         Sample& out = g_samples[g_sample_count++];
         out = {};
         out.pc = ctx.pc.x;
@@ -1284,7 +1497,7 @@ void ProfilerMain(void*) {
         }
       }
       svcSetThreadActivity(h, ThreadActivity_Runnable);
-      if (!focused || ++sampled_this_tick >= std::max(g_focus_count, size_t(g_stacks_top))) break;
+      if (!focused || ++sampled_this_tick >= std::max(g_focus_count.load(), size_t(g_stacks_top))) break;
     }
 
     const u64 now = armGetSystemTick();
@@ -1294,7 +1507,7 @@ void ProfilerMain(void*) {
       tlb_test_done = true;
       RexGmLatencyTest([](const char* line) { std::fprintf(stderr, "%s\n", line); });
     }
-    if (report && now - report_start >= report_seconds * tick_freq) {
+    if (report && (configured || !sample_stacks) && now - report_start >= report_seconds * tick_freq) {
       Report(now - report_start, tick_freq, counters_last, kModes[mode_index].name);
       if (g_ab_active.load(std::memory_order_relaxed)) {
         mode_index = (mode_index + 1) % kModeCount;
@@ -1339,6 +1552,11 @@ __attribute__((constructor(102))) void StartProfiler() {
 }  // namespace
 
 extern "C" {
+
+// ME1-NX (2026-12-31): the stack sampler on or off while the game runs, for a title's own switch: which code its threads
+// are in, every 1 ms, into logs/rex/ (rex_trees.bin, ~1 MB a minute and 8 MB at most; the long frames sample by sample in
+// rex_hitches.log, 3 MB at most; rex_profile.log), written beside the game (Recorder).
+void RexSwitchPerfRecordStacks(bool on) { g_record.store(on, std::memory_order_release); }
 
 Result __wrap_threadCreate(Thread* t, ThreadFunc entry, void* arg, void* stack_mem,
                            size_t stack_sz, int prio, int cpuid) {
@@ -1497,10 +1715,7 @@ void __wrap_svcSleepThread(s64 nano) {
  */
 // A long frame, in armGetSystemTick ticks (see WindowHitch).
 void RexSwitchPerfHitch(u64 start, u64 end) {
-  const u32 i = g_num_hitches.fetch_add(1);
-  if (i < kMaxHitches) {
-    g_hitches[i] = {start, end};
-  }
+  g_hitches[g_num_hitches.fetch_add(1) % kMaxHitches] = {start, end};  // the last kMaxHitches of them
 }
 
 /*

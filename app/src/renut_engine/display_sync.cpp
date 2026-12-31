@@ -19,6 +19,7 @@
 #include "me/me_platform_compat.h"  // RexSwitchPinCurrentThreadToCore and the priority helper
 #include "renut_engine/gpu/backend/video.h"
 #include "renut_engine/gpu/banjo_renut_tuning.h"  // StartLongLivedThread
+#include "me2nx_src/me2nx_frame_pacing.h"  // ME1-NX (2026-12-31)
 
 #if REX_PLATFORM_SWITCH
 #include <switch.h>  // viGetDisplayVsyncEvent
@@ -106,7 +107,9 @@ uint64_t NowNs() {
                       .count());
 }
 
-constexpr int kVsyncThreadPriority = 0x2C;  // the render thread's: it wakes at each refresh and does little
+// ME1-NX (2026-12-31): above every other thread (0x2C, the render thread's, before): the system never takes a core from a
+// thread for one of the same priority, and this one must know when the refresh was. It is awake for some 20 us.
+constexpr int kVsyncThreadPriority = 0x2A;
 constexpr int kVsyncThreadCore = 2;         // the background core (the game and render threads run on 0 and 1)
 constexpr uint64_t kGridStaleNs = 100'000'000ull;  // no refresh for 100 ms: the limiter's own timer
 constexpr uint32_t kGoodFrames = 90;               // 3 s at 30 fps in time: the phase 0.25 ms later
@@ -315,7 +318,8 @@ void Run() {
     last = now;
     g_period.store(uint64_t(period), std::memory_order_relaxed);
     g_last_vsync.store(now, std::memory_order_release);
-    AtRefresh(now, uint64_t(period));
+    if (!me2nx::pacing::Refresh(now, uint64_t(period)))  // ME1-NX (2026-12-31)
+      AtRefresh(now, uint64_t(period));
   }
 #endif
 }
@@ -377,7 +381,8 @@ void NoteRelease(uint64_t at, bool anchored) {
 }
 
 void NotePresented(uint64_t swap) {
-  if (!g_running.load(std::memory_order_acquire))
+  me2nx::pacing::FrameEnded();  // ME1-NX (2026-12-31): called once for each of the game's Swaps, by the renderer
+  if (!g_running.load(std::memory_order_acquire) || me2nx::pacing::SwapInterval() != 1)
     return;
   const uint64_t now = NowNs();
   const uint64_t index = renut::gpu::Video::PresentCount();
@@ -402,6 +407,8 @@ void NotePresented(uint64_t swap) {
 std::string Report() {
   if (!g_running.load(std::memory_order_acquire))
     return {};
+  if (std::string report = me2nx::pacing::Report(); !report.empty())  // ME1-NX (2026-12-31)
+    return report;
   std::lock_guard lock(g_mutex);
   const uint64_t period = g_period.load(std::memory_order_relaxed);
   std::string line = fmt::format(

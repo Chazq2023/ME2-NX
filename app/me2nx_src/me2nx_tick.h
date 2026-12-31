@@ -40,6 +40,7 @@ struct State {
   Part part = kEngine;
   Clock::time_point since{};
   double ms[kParts] = {};
+  uint32_t ticks = 0;           // since the start
   uint32_t deleted = 0;         // objects
   double loading_limit = 0.0;   // what the slices were given
   double usual = 0.0;           // what a tick takes without waiting, loading, collecting and deleting: up at once, down slowly
