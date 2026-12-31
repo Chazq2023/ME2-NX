@@ -50,6 +50,33 @@ ACTORS = ('const uint32_t list = {LIST}, n = {COUNT}, i = {INDEX}; '
           'const uint32_t e = REX_LOAD_U32(d1), f = REX_LOAD_U32(d1 + (4u & uint32_t((1 - int32_t(m)) >> 31))); '
           'FETCH(e); FETCH(e + 80); FETCH(f); FETCH(f + 80);')
 
+
+def meshes(lists, visible, elements, index='r19'):
+    """TStaticMeshDrawList::DrawVisible: a list of links (a drawing policy with the meshes drawn by it, a sparse array at
+    +`elements`, whose elements begin with +0 the mesh's number, +4 the mesh), gone through whole for the few that are visible:
+    five links ahead the link, three ahead its first element, one ahead that element's mesh, when its bit is set. `lists` holds
+    the list's address (+0 the links, +4 how many), `visible` that of the bits (+0 the words, +4 how many), `index` 4 * the link."""
+    return (f'const uint32_t list = {{r11}}.u32, n = REX_LOAD_U32({{{lists}}}.u32 + 4), i = {{{index}}}.u32 >> 2; '
+            'const uint32_t a = REX_LOAD_U32(list + 4 * AT(i, 5, n)); FETCH(a); FETCH(a + 64); '
+            f'const uint32_t b = REX_LOAD_U32(list + 4 * AT(i, 3, n)), b1 = REX_LOAD_U32(b + {elements}); FETCH(b1); '
+            f'const uint32_t c = REX_LOAD_U32(list + 4 * AT(i, 1, n)), d = REX_LOAD_U32(c + {elements}), d1 = SAFE(d, c), '
+            'id = REX_LOAD_U32(d1), e = REX_LOAD_U32(d1 + 4), m = OF(d, e); '
+            f'const uint32_t v = REX_LOAD_U32({{{visible}}}.u32), v1 = SAFE(v, list), '
+            f'words = (REX_LOAD_U32({{{visible}}}.u32 + 4) + 31) >> 5, w = id >> 5, '
+            'bits = REX_LOAD_U32(v1 + 4 * (w & uint32_t(int32_t(w - words) >> 31))), p = m & (0u - ((bits >> (id & 31)) & 1)); '
+            'FETCH(p); FETCH(p + 64); FETCH(p + 128); FETCH(p + 192); FETCH(p + 256);')
+
+
+# The scene's primitives, 56 bytes each in one row (bounds, +0 the primitive's scene info, +4 its proxy), from
+# TConstSetBitIterator (r25 the bits of the word still to do, r26 the one it is at, r24 the word's first index, r10 the index,
+# r11 the row): two ahead the scene info and the proxy, one ahead the scene info's list of meshes (+20).
+PRIMITIVES = (
+    'const uint32_t at = {r10}.u32, first = {r24}.u32, q1 = {r25}.u32 & ~{r26}.u32, q2 = q1 & (q1 - 1); '
+    'const uint32_t i1 = at + ((first + uint32_t(__builtin_ctz(q1 | 0x80000000u)) - at) & (0u - uint32_t(q1 != 0))), '
+    'i2 = at + ((first + uint32_t(__builtin_ctz(q2 | 0x80000000u)) - at) & (0u - uint32_t(q2 != 0))); '
+    'const uint32_t a = REX_LOAD_U32({r11}.u32 + 56 * i2), b = REX_LOAD_U32({r11}.u32 + 56 * i2 + 4), '
+    'c = REX_LOAD_U32(REX_LOAD_U32({r11}.u32 + 56 * i1) + 20); FETCH(a); FETCH(b); FETCH(b + 128); FETCH(c);')
+
 # function, label of the block (None: from its start), the instruction the statement follows, the statement
 PLACES = [
     # The actors' iterator, operator++, where it has found the next one: r11 the level, r10 its list, r8 the index, r7 how many.
@@ -72,6 +99,30 @@ PLACES = [
     ('82B9B610', '82B9B63C', 'lwz r11,0(r31)',
      'const uint32_t list = {r11}.u32, i = {r30}.u32; '
      'const uint32_t a = REX_LOAD_U32(list + 8 * (i - (2u & uint32_t((1 - int32_t(i)) >> 31))) + 4); FETCH(a); FETCH(a + 128);'),
+    # The scene's drawing. Which primitives are in view:
+    ('8269BED8', '8269BF38', 'lwz r11,0(r23)', PRIMITIVES),
+    # and the lists of static meshes, of the depth pass and of the base pass (each kind of light map),
+    ('826A0280', '826A02B8', 'lwzx r25,r19,r11', meshes('r20', 'r23', 28)),
+    ('826A03D8', '826A0410', 'lwzx r25,r19,r11', meshes('r20', 'r23', 36)),
+    ('826A0530', '826A0568', 'lwzx r25,r19,r11', meshes('r20', 'r23', 44)),
+    ('826A0688', '826A06C0', 'lwzx r25,r19,r11', meshes('r20', 'r24', 44)),
+    ('826A07E8', '826A0820', 'lwzx r25,r19,r11', meshes('r20', 'r24', 44)),
+    ('826A0948', '826A0980', 'lwzx r25,r19,r11', meshes('r20', 'r24', 52)),
+    ('826A0AA8', '826A0AE0', 'lwzx r25,r19,r11', meshes('r20', 'r24', 44)),
+    ('826A0C08', '826A0C3C', 'lwzx r27,r14,r11', meshes('r15', 'r18', 44, 'r14')),
+    # and of every light by its kind (without and with a shadow, with a light map).
+    ('822E50F8', '822E5130', 'lwzx r25,r19,r11', meshes('r20', 'r23', 40)),
+    ('822E5650', '822E5684', 'lwzx r27,r14,r11', meshes('r15', 'r17', 40, 'r14')),
+    ('822E5A40', '822E5A78', 'lwzx r25,r19,r11', meshes('r20', 'r23', 40)),
+    ('823292B8', '823292F0', 'lwzx r25,r19,r11', meshes('r20', 'r23', 40)),
+    ('823295B0', '823295E4', 'lwzx r27,r14,r11', meshes('r15', 'r17', 40, 'r14')),
+    ('82329A68', '82329AA0', 'lwzx r25,r19,r11', meshes('r20', 'r23', 40)),
+    ('82341438', '82341470', 'lwzx r25,r19,r11', meshes('r20', 'r23', 40)),
+    ('823416D8', '8234170C', 'lwzx r27,r14,r11', meshes('r15', 'r17', 40, 'r14')),
+    ('82341D00', '82341D38', 'lwzx r25,r19,r11', meshes('r20', 'r23', 40)),
+    ('82346BD0', '82346C08', 'lwzx r25,r19,r11', meshes('r20', 'r23', 40)),
+    ('82346F20', '82346F54', 'lwzx r27,r14,r11', meshes('r15', 'r17', 40, 'r14')),
+    ('823473B0', '823473E8', 'lwzx r25,r19,r11', meshes('r20', 'r23', 40)),
     # FMallocXenon::Malloc: a run of free blocks is used up, the next one of its size is read by the next call.
     ('82852700', None, 'lwz r10,0(r10)', 'FETCH({r10}.u32);'),
 ]
