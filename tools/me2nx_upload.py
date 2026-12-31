@@ -84,7 +84,7 @@ def main():
     ap.add_argument('--port', type=int, default=5000)
     ap.add_argument('--remote', default='/switch/me2-nx')
     ap.add_argument('--force', action='store_true', help='send the files that are there with the same size too')
-    ap.add_argument('--verify', action='store_true', help='read the single files back and compare them')
+    ap.add_argument('--verify', action='store_true', help='send the single files whatever is there, read them back and compare them')
     ap.add_argument('--log', default=os.path.join(ROOT, 'out', 'upload.log'))
     ap.add_argument('what', nargs='+')
     a = ap.parse_args()
@@ -139,7 +139,9 @@ def main():
     def same(f):
         return (there.get(posixpath.dirname(f[1])) or {}).get(posixpath.basename(f[1])) == f[2]
 
-    todo = [f for f in files if a.force or not same(f)]
+    # ME2-NX (2026-12-31): two builds of the NRO can have the same size: with --verify a single file is always sent.
+    always = {f[1] for f in single} if a.verify else set()
+    todo = [f for f in files if a.force or f[1] in always or not same(f)]
     total, done, start, last = sum(f[2] for f in todo), 0, time.time(), 0.0
     print(f'{len(files)} files, {len(files) - len(todo)} already there; {len(todo)} to send, {total / 1e6:.0f} MB', flush=True)
 
