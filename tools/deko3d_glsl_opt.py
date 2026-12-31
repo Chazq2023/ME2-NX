@@ -2368,10 +2368,59 @@ def pass_dotorder(text):
     where the texture is opaque, then the strands with LESSEQUAL): the sum of the bone weights was w + z + x + y in one
     and z + x + y + w in the other, some 6% of the vertices moved by one rounding step, and whole triangles of hair and
     beard failed against their own depth (skin showed through). invariant (tools/deko3d_glsl.py) keeps the order
-    written; this makes it the same one. tools/vs_position_check.py compares the shaders' positions."""
+    written; this makes it the same one. tools/vs_position_check.py compares the shaders' positions.
+
+    ME2-NX (2026-12-31, run 2): when one argument is a vertex input's components (the position with 1 as its w), put
+    together by a constructor or in a temporary, these give the order: x, y, z, w, then the constant. Mass Effect 2's
+    compiler keeps a blended bone's row with its components in any order (`row = w0 * v[i].wxzy + ...`), which the
+    names of the temporaries do not show: 102 skinned shaders, the depth pass and the lights among them, put 8.6% of the
+    vertices one rounding step apart, and whole triangles of characters stayed black. The order of the products never
+    changes what is computed, so a temporary read wrongly here would cost only that."""
     span = main_span(text)
     if not span:
         return text
+    body = text[span[0]:span[1]]
+    held = {}  # temporary -> what each component was last given
+    # A vertex input moved by something (a face's morph): each component is the input's.
+    shifted = {m.group(1): ['xyzw'.index(c) for c in m.group(2)] for m in re.finditer(
+        r'\n[ \t]*vec3 (_\d+) = in_var_\w+\.([xyzw]{3}) \+ \w+(?:\.[xyzw]{3})?;', body)}
+
+    def scalar(e):
+        """A component of a vertex input (0 to 3), a constant (4), or None."""
+        e = e.strip()
+        m = re.fullmatch(r'(in_var_\w+|_\d+)\.([xyzw])', e)
+        if m:
+            c = 'xyzw'.index(m.group(2))
+            if m.group(1)[0] == 'i':
+                return c
+            parts = shifted.get(m.group(1)) or held.get(m.group(1)) or ()
+            return parts[c] if c < len(parts) else None
+        return 4 if re.fullmatch(r'-?\d+\.\d+|vec[234]\(-?\d+\.\d+\)\.[xyzw]', e) else None
+
+    for m in re.finditer(r'\n[ \t]*(?:vec([234]) (_\d+) = vec\1\(|(_\d+)\.([xyzw]) = ([^;\n]*);)', body):
+        if m.group(2):
+            end = matching(body, m.end() - 1, '(', ')')
+            parts = _split_args(body[m.end():end]) if end > 0 else []
+            turned = re.match(r'(?:\.([xyzw]+))?;', body[end + 1:]) if end > 0 else None
+            if len(parts) == int(m.group(1)) and turned:
+                parts = [scalar(x) for x in parts]
+                held[m.group(2)] = [parts['xyzw'.index(c)] for c in turned.group(1) or 'xyzw'[:len(parts)]]
+        elif m.group(3) in held and 'xyzw'.index(m.group(4)) < len(held[m.group(3)]):
+            held[m.group(3)]['xyzw'.index(m.group(4))] = scalar(m.group(5))
+
+    def inputs_of(base, names):
+        """The order a vertex input's components give the products, or None when the argument is not made of them."""
+        at = re.match(r'vec[234]\(', base)
+        if at and matching(base, at.end() - 1, '(', ')') == len(base) - 1:
+            parts = [scalar(x) for x in _split_args(base[at.end():-1])]
+        else:
+            parts = held.get(base)
+        if not parts or any('xyzw'.index(c) >= len(parts) for c in names):
+            return None
+        found = [parts['xyzw'.index(c)] for c in names]
+        if len(found) > 2 and found.count(None) == 1:  # a 1 the compiler made of something: float(abs(x) >= 0.0)
+            found = [4 if x is None else x for x in found]
+        return found if None not in found and len(set(found)) == len(found) else None
 
     def constant(e):
         return re.fullmatch(r'vec[234]\([-\d.]+\)', e) is not None  # the same in every component
@@ -2407,10 +2456,14 @@ def pass_dotorder(text):
                 def order_by(k):
                     return sorted(range(size), key=lambda c: ('xyzw'.index(names[k][c]), 'xyzw'.index(names[1 - k][c])))
 
+                given = [inputs_of(b, n) for (b, _), n in zip(split, names)] if min(ranks) else []
+                given = next((g for g in given if g), None)
                 keys = [k for k in (0, 1) if ranks[k] == min(ranks)]
                 if min(ranks) == 2 and not any(constant(x) for x in args):
                     keys = [0, 1]  # two temporaries: either may name the order, so the one that sorts lower does
                 order = min((order_by(k) for k in keys), key=lambda o: sorted(''.join(n[c] for c in o) for n in names))
+                if given:
+                    order = sorted(range(size), key=lambda c: given[c])
                 if order != list(range(size)):
                     args = [permuted(x, b, w, order) for x, (b, w) in zip(args, split)]
             out += [s[at:m.start()], 'dot(', ', '.join(args), ')']
