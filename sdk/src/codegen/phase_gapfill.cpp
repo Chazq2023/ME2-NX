@@ -11,6 +11,7 @@
 
 #include "ppc/instruction.h"
 
+#include <algorithm>
 #include <unordered_set>
 
 #include <rex/codegen/phases.h>
@@ -180,28 +181,26 @@ void cleanupAbsorbedGapFills(CodegenContext& ctx) {
   auto& graph = ctx.graph;
   std::vector<uint32_t> toRemove;
 
+  // ME2-NX: each function looks up the gap functions inside its own bounds, instead of each gap function asking every
+  // function (some 10,000 x 60,000 in Mass Effect 2). The rule is the same.
+  std::vector<uint32_t> gaps;
   for (const auto& [addr, node] : graph.functions()) {
-    if (node->authority() != FunctionAuthority::GAP_FILL)
-      continue;
+    if (node->authority() == FunctionAuthority::GAP_FILL)
+      gaps.push_back(addr);
+  }
+  std::sort(gaps.begin(), gaps.end());
 
-    for (const auto& [otherAddr, otherNode] : graph.functions()) {
-      if (otherAddr == addr)
+  std::unordered_set<uint32_t> absorbed;
+  for (const auto& [otherAddr, otherNode] : graph.functions()) {
+    for (auto it = std::lower_bound(gaps.begin(), gaps.end(), otherAddr);
+         it != gaps.end() && *it < otherAddr + otherNode->size(); ++it) {
+      if (*it == otherAddr || !otherNode->containsAddress(*it))
         continue;
-      if (!otherNode->containsAddress(addr))
-        continue;
-
-      // This GAP_FILL is inside another function's blocks
-      if (otherNode->authority() != FunctionAuthority::GAP_FILL) {
-        // Absorbed by higher authority - remove
-        toRemove.push_back(addr);
-        break;
-      } else if (otherAddr < addr) {
-        // Both GAP_FILL, other has lower address - it survives
-        toRemove.push_back(addr);
-        break;
-      }
+      // Inside another function's blocks: a higher authority's goes first, and of two gap functions the lower address.
+      absorbed.insert(*it);
     }
   }
+  toRemove.assign(absorbed.begin(), absorbed.end());
 
   for (uint32_t addr : toRemove) {
     graph.removeFunction(addr);

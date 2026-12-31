@@ -199,6 +199,10 @@ class FunctionGraph {
   std::vector<std::pair<uint32_t, uint32_t>> chunks_;    // base, size pairs
   MemoryReader memoryReader_;
 
+  // ME2-NX: the functions with an unresolved jump to an address, so that a new function there asks only them. Walking
+  // every function for each new one took minutes with Mass Effect 2's 60,000.
+  std::unordered_map<uint32_t, std::vector<uint32_t>> waitingFor_;  // target -> entries
+
   // Notify all PENDING functions that a new function was added
   void notifyFunctionAdded(FunctionNode* newFunction);
 };

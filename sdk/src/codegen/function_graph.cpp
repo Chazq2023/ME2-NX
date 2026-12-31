@@ -37,9 +37,6 @@ using rex::memory::load_and_swap;
 
 namespace rex::codegen {
 
-// Set once any function has a jump that is not resolved yet (never cleared): see notifyFunctionAdded.
-static std::atomic<bool> g_any_unresolved_jump{false};
-
 //=============================================================================
 // Utility
 //=============================================================================
@@ -198,7 +195,6 @@ void FunctionNode::addJumpTable(JumpTable jt) {
 
 void FunctionNode::addUnresolvedJump(uint32_t site, uint32_t target, bool isCall,
                                      bool conditional) {
-  g_any_unresolved_jump.store(true, std::memory_order_relaxed);
   unresolvedJumps_.push_back({site, target, isCall, conditional});
 }
 
@@ -973,6 +969,7 @@ void FunctionGraph::addUnresolvedJumpToFunction(uint32_t entry, uint32_t site, u
 
   // Not resolvable yet - add as unresolved
   node->addUnresolvedJump(site, target, isCall, conditional);
+  waitingFor_[target].push_back(entry);
   REXCODEGEN_TRACE("FunctionGraph: added unresolved {} 0x{:08X}->0x{:08X} to function 0x{:08X}",
                    isCall ? "call" : "jump", site, target, entry);
 }
@@ -1294,13 +1291,11 @@ TargetKind FunctionGraph::classifyTarget(uint32_t target, uint32_t callerAddr,
 }
 
 void FunctionGraph::notifyFunctionAdded(FunctionNode* newFunction) {
-  // ME2-NX: nothing to resolve before the first scan: without this, registering .pdata's functions one by one walks all
-  // the earlier ones each time (43,693 in Mass Effect 2: a billion visits that find nothing).
-  if (!g_any_unresolved_jump.load(std::memory_order_relaxed)) return;
-  for (auto& [base, node] : functions_) {
-    if (node.get() != newFunction && node->isPending()) {
-      node->tryResolveAgainst(newFunction);
-    }
+  auto waiting = waitingFor_.find(newFunction->base());
+  if (waiting == waitingFor_.end()) return;
+  for (uint32_t entry : waiting->second) {
+    FunctionNode* node = getFunction(entry);
+    if (node && node != newFunction && node->isPending()) node->tryResolveAgainst(newFunction);
   }
 }
 

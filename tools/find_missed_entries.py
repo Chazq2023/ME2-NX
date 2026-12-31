@@ -128,14 +128,14 @@ def split_gap(img, start, stop):
 
 
 def is_jump_base(word, addr, reg, limit=8):
-    """Whether the address just built in `reg` at `addr` is added to something and moved to CTR within a few
-    instructions: a computed switch jump, not a function pointer."""
+    """Whether the address just built in `reg` at `addr` is added to something, or indexed for a load, and moved to CTR
+    within a few instructions: a computed switch jump or a table of its targets, not a function pointer."""
     added = None
     for a in range(addr + 4, addr + 4 * (limit + 1), 4):
         w = word(a)
         op, xo = w >> 26, (w >> 1) & 0x3FF
         rd, ra, rb = (w >> 21) & 31, (w >> 16) & 31, (w >> 11) & 31
-        if op == 31 and xo == 266 and reg in (ra, rb):  # add
+        if op == 31 and xo in (266, 23) and reg in (ra, rb):  # add, lwzx
             added = rd
         elif op == 31 and xo == 467 and ((w >> 11) & 0x3FF) == 0x120 and rd in (reg, added):  # mtctr
             return added is not None
