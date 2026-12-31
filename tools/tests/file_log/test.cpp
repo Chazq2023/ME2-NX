@@ -23,30 +23,30 @@ int main(int, char** argv) {
   std::string error;
   REXLOG_INFO("before");
   Is(!fs::exists(dir) && !rex::FileLogOn(), "no file and no folder while it is off");
-  Is(rex::StartFileLog(dir.string(), "me1", error) && rex::FileLogOn(), "begins");
+  Is(rex::StartFileLog(dir.string(), "me2", error) && rex::FileLogOn(), "begins");
   REXLOG_INFO("first");
-  Is(rex::StartFileLog(dir.string(), "me1", error), "beginning twice is one log");
+  Is(rex::StartFileLog(dir.string(), "me2", error), "beginning twice is one log");
   rex::StopFileLog();
   REXLOG_INFO("between");
-  const auto one = dir / "me2nx_001.log";
+  const auto one = dir / "me2_001.log";
   Is(Lines(one, "first") == 1 && Lines(one, "before") == 0 && Lines(one, "between") == 0, "only the lines meanwhile, written when it ends");
   std::atomic<bool> stop{false};
   std::vector<std::thread> threads;
   for (int t = 0; t < 4; ++t) threads.emplace_back([&, t] { for (int i = 0; !stop; ++i) { REXLOG_INFO("thread {} line {}", t, i); if (i % 50 == 0) std::this_thread::sleep_for(std::chrono::milliseconds(1)); } });
   bool all = true;
   for (int i = 0; i < 40; ++i) {
-    all &= rex::StartFileLog(dir.string(), "me1", error);
+    all &= rex::StartFileLog(dir.string(), "me2", error);
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
     if (i % 7 == 0) rex::FlushLogging();
     rex::StopFileLog();
   }
   stop = true; for (auto& t : threads) t.join();
-  Is(all && fs::exists(dir / "me2nx_041.log"), "40 times on and off with four threads writing");
+  Is(all && fs::exists(dir / "me2_041.log"), "40 times on and off with four threads writing");
   bool whole = true; size_t lines = 0;
   for (const auto& e : fs::directory_iterator(dir)) { std::ifstream in(e.path()); for (std::string l; std::getline(in, l); ++lines) whole &= l.starts_with("[20"); }
   Is(whole && lines > 1000, "every line whole");
   std::ofstream(fs::path(argv[1]) / "file") << "x";
-  Is(!rex::StartFileLog((fs::path(argv[1]) / "file" / "logs").string(), "me1", error) && !error.empty() && !rex::FileLogOn(), "a folder that cannot be made: refused, with the reason");
+  Is(!rex::StartFileLog((fs::path(argv[1]) / "file" / "logs").string(), "me2", error) && !error.empty() && !rex::FileLogOn(), "a folder that cannot be made: refused, with the reason");
   std::printf("      (%s; %zu lines)\n", error.c_str(), lines);
   rex::ShutdownLogging();
   std::puts(bad ? "file log: WRONG" : "file log: ok"); return bad != 0;
