@@ -1,4 +1,6 @@
-"""Reads Mass Effect's Unreal Engine 3 packages (.xxx, Xbox 360: file version 391, BioWare's 92) on the computer.
+"""Reads Mass Effect 2's Unreal Engine 3 packages (.xxx, Xbox 360: file version 512, BioWare's 130) on the computer.
+Mass Effect 1's (391 / 92) too: the differences are the depends table's offset in the header, a third number in a
+generation, 4 instead of 8 bytes of flags after a name and the package flags at the end of an export.
 
   from ue3_package import Package
   package = Package(path)          # unpacks the whole file
@@ -109,9 +111,11 @@ class Package:
         self.header_size, self.folder, self.flags = r.u32(), r.string(), r.u32()
         (self.name_count, self.name_offset, self.export_count, self.export_offset, self.import_count,
          self.import_offset) = (r.u32() for _ in range(6))
+        self.later = self.version >= 512  # Mass Effect 2
+        self.depends_offset = r.u32() if self.later else 0
         self.guid = raw[r.at:r.at + 16]
         r.at += 16
-        self.generations = [(r.u32(), r.u32()) for _ in range(r.u32())]
+        self.generations = [tuple(r.u32() for _ in range(3 if self.later else 2)) for _ in range(r.u32())]
         self.engine, self.cooker = r.u32(), r.u32()
         self._find_chunks(raw, r)
         if self.chunks:
@@ -146,7 +150,7 @@ class Package:
         self.names = []
         for _ in range(self.name_count):
             self.names.append(r.string())
-            r.at += 8  # flags
+            r.at += 4 if self.later else 8  # flags
         self.names_end = r.at
         r.at = self.import_offset
         self.imports = []
@@ -174,7 +178,7 @@ class Package:
         components = r.u32()        # {name, export} each
         r.at += 12 * components + 4  # and the export flags
         generations = r.u32()
-        r.at += 4 * generations + 16  # and the GUID
+        r.at += 4 * generations + 16 + (4 if self.later else 0)  # and the GUID, then the package flags
         return Export(class_index, super_index, outer, name, archetype, flags, size, offset)
 
     def object_name(self, index):

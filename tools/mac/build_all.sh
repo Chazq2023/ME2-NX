@@ -1,21 +1,22 @@
 #!/bin/bash
-# ME1-NX: everything from your own game files to a folder you copy onto the SD card, in one command (macOS).
+# ME2-NX: everything from your own game files to a folder you copy onto the SD card, in one command (macOS).
 #
-#   bash tools/mac/build_all.sh --disc "Mass Effect.iso" [--dlc dlc]
+#   bash tools/mac/build_all.sh --disc1 "Mass Effect 2 Disc 1.iso" --disc2 "Mass Effect 2 Disc 2.iso" [--dlc dlc]
 #   bash tools/mac/build_all.sh --captured "/Volumes/<SD>/switch/me2-nx"     once, after the first start on the Switch
 #
-#   --disc PATH   your Xbox 360 disc image (.iso) of Mass Effect (media ID 38575660); there is no title update to add
+#   --disc1 PATH, --disc2 PATH   your Xbox 360 disc images (.iso) of Mass Effect 2 (media IDs 6EE5A52F and 027D8AAF);
+#                 both go into one game folder. There is no title update to add
 #   --dlc PATH    optional: the folder of your downloaded DLC packages
 #   --captured PATH   the port's folder on the SD card after a first start: the shaders the game made itself while it ran
 #                 (its movies', menus' and text's; no disc has them) are added to the build
 #   --jobs N      parallel compiles (default 6; each needs 1-2 GB of RAM)
 #   --fresh       redo the code generation and the shaders even when their output is already there
-#   --any-media   go on with a disc whose media ID is not the tested one (it will most likely not work)
+#   --any-media   go on with discs whose media ID is not the tested one (it will most likely not work)
 #   --dry-run     only say what would be done
 #
 # The toolchain (README, "Building", step 0) must be installed first. Every step that already has its output is
 # skipped, so the script can be run again after an interruption or a `git pull`: the NRO is always brought up to date
-# (only what changed is compiled again). The first run takes a few hours: Mass Effect has 30,000 shaders.
+# (only what changed is compiled again). The first run takes a few hours: Mass Effect 2 has 36,000 shaders.
 #
 # Output: out/release_sd/, the layout of the SD card's root (switch/me2-nx/: me2.nro, the shader files, game_root/
 # and, with --dlc, me2/ with the DLC). On APFS its files are clones of the build's: no extra space.
@@ -24,12 +25,12 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$ROOT"
 
-DISC="" DLC="" CAPTURED="" JOBS_ARG=6 FRESH=0 ANY_MEDIA=0 DRY=0
-TESTED_MEDIA=38575660
-usage() { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+DISC1="" DISC2="" DLC="" CAPTURED="" JOBS_ARG=6 FRESH=0 ANY_MEDIA=0 DRY=0
+usage() { sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 while [ $# -gt 0 ]; do
   case "$1" in
-    --disc) DISC=${2:-}; shift 2 ;;
+    --disc1) DISC1=${2:-}; shift 2 ;;
+    --disc2) DISC2=${2:-}; shift 2 ;;
     --dlc) DLC=${2:-}; shift 2 ;;
     --captured) CAPTURED=${2:-}; shift 2 ;;
     --jobs) JOBS_ARG=${2:-6}; shift 2 ;;
@@ -64,10 +65,11 @@ command -v git > /dev/null || missing="$missing git"
 [ -z "$missing" ] || die "missing:$missing. See the README, \"Building\", step 0."
 echo "   toolchain: OK ($ME2NX_TOOLCHAIN)"
 
-have_game() { [ -f assets/game_root/Layer0/MEInit/Engine.xxx ] && [ -f assets/game_root/default.xex ]; }
+have_game() { [ -f assets/game_root/BioGame/CookedXenon/Engine.xxx ] && [ -f assets/game_root/default.xex ]; }
 if ! have_game; then
-  [ -n "$DISC" ] || die "no game in assets/game_root yet: give --disc <your .iso>"
-  [ -f "$DISC" ] || die "--disc: $DISC not found"
+  { [ -n "$DISC1" ] && [ -n "$DISC2" ]; } || die "no game in assets/game_root yet: give --disc1 <.iso> --disc2 <.iso>"
+  [ -f "$DISC1" ] || die "--disc1: $DISC1 not found"
+  [ -f "$DISC2" ] || die "--disc2: $DISC2 not found"
 fi
 if [ -n "$DLC" ] && [ ! -e "$DLC" ]; then die "--dlc: $DLC not found"; fi
 if [ -n "$CAPTURED" ]; then
@@ -89,21 +91,15 @@ else run "fetching the renderer's libraries" python3 tools/fetch_app_thirdparty.
 
 # --- 2. Your game ----------------------------------------------------------------------------------------------
 step "2/9 your game (assets/game_root)"
-media_of() { python3 tools/extract_iso.py "$1" --info 2> /dev/null | awk -F': *' '/Media ID/ {print $2; exit}'; }
 if have_game; then
-  skip "assets/game_root holds the disc"
+  skip "assets/game_root holds both discs"
 elif [ "$DRY" = 1 ]; then
-  echo "   would extract $DISC into assets/game_root"
+  echo "   would extract $DISC1 and $DISC2 into assets/game_root"
 else
   mkdir -p assets/game_root out
-  python3 tools/extract_iso.py "$DISC" --xex-only > out/extract_probe.log 2>&1 ||
-    { cat out/extract_probe.log; die "the disc image could not be read"; }
-  MEDIA=$(media_of assets/game_root/default.xex)
-  echo "   disc media ID: ${MEDIA:-unknown}"
-  if [ "$MEDIA" != "$TESTED_MEDIA" ] && [ "$ANY_MEDIA" = 0 ]; then
-    die "this disc's media ID is ${MEDIA:-unknown}; the port is built for $TESTED_MEDIA (README, \"Supported editions\"). --any-media goes on anyway."
-  fi
-  run "extracting the disc (6 GB)" python3 tools/extract_iso.py "$DISC"
+  media_arg=(); [ "$ANY_MEDIA" = 0 ] || media_arg=(--any-media)
+  run "extracting both discs into one folder (10 GB)" \
+    python3 tools/me2nx_extract_discs.py "$DISC1" "$DISC2" ${media_arg[@]+"${media_arg[@]}"}
   have_game || die "assets/game_root is incomplete after the extraction"
 fi
 
@@ -133,7 +129,7 @@ else
 fi
 
 # --- 6. Shaders ----------------------------------------------------------------------------------------------------
-step "6/9 the game's shaders (hours the first time: 30,000)"
+step "6/9 the game's shaders (hours the first time: 36,000)"
 DLC_LOOSE=out/dlc_sd/switch/me2-nx/me2.loose
 dlc_args=(); if [ -d "$DLC_LOOSE" ]; then dlc_args=(--dlc "$DLC_LOOSE"); fi
 if [ -f out/shaders/dump/index.tsv ] && [ "$FRESH" = 0 ] && [ -z "$DLC" ]; then skip "out/shaders/dump"

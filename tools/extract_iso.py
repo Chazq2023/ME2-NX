@@ -5,10 +5,10 @@ Pure Python 3.8+, no dependencies and no external extraction tool. Stage 1 of th
 assets/game_root, is the game folder that app/me2nx_manifest.toml and the console build read.
 
 Usage:
-    python3 tools/extract_iso.py "path/to/Mass Effect.iso"                 extract into assets/game_root
-    python3 tools/extract_iso.py "path/to/Mass Effect.iso" -o some/folder  extract somewhere else
-    python3 tools/extract_iso.py "path/to/Mass Effect.iso" --list          list the files, extract nothing
-    python3 tools/extract_iso.py "path/to/Mass Effect.iso" --xex-only      extract only default.xex
+    python3 tools/extract_iso.py "path/to/Mass Effect 2 Disc 1.iso"                 extract into assets/game_root
+    python3 tools/extract_iso.py "path/to/Mass Effect 2 Disc 1.iso" -o some/folder  extract somewhere else
+    python3 tools/extract_iso.py "path/to/Mass Effect 2 Disc 1.iso" --list          list the files, extract nothing
+    python3 tools/extract_iso.py "path/to/Mass Effect 2 Disc 1.iso" --xex-only      extract only default.xex
     python3 tools/extract_iso.py assets/game_root/default.xex --info       print the XEX header of an extracted game
 
 What it does:
@@ -29,10 +29,10 @@ import sys
 SECTOR = 2048
 XDVDFS_MAGIC = b"MICROSOFT*XBOX*MEDIA"
 ATTR_DIRECTORY = 0x10
-# Not the game: padding for the disc layout (1,653 .jnk files, 464 MB) and the console's own system update.
+# Not the game: padding for the disc layout and the console's own system update.
 SKIP = ("FillerFiles/", "$SystemUpdate/")
-ME2NX_TITLE_ID = 0x4D5307E8         # Mass Effect (Xbox 360)
-ME2NX_TESTED_MEDIA_ID = 0x38575660  # the disc this port is built and tested with (README, "Supported editions")
+ME2NX_TITLE_ID = 0x454108CE         # Mass Effect 2 (Xbox 360)
+ME2NX_TESTED_MEDIA_IDS = (0x6EE5A52F, 0x027D8AAF)  # disc 1 and 2, what this port is built with (README, "Supported editions")
 MAX_DIRECTORY_BYTES = 256 << 20     # a directory table larger than this is a damaged image
 
 # Offsets where the game partition starts, by disc type (the volume descriptor is 32 sectors further).
@@ -241,15 +241,15 @@ def print_xex_info(path):
             print("  Default stack size    : %s bytes" % f"{optional[0x00020200]:,}")
 
     print()
-    if title_id == ME2NX_TITLE_ID and media_id == ME2NX_TESTED_MEDIA_ID:
-        print("  >> Mass Effect (Xbox 360), media ID %08X: the disc this port is tested with. Good."
+    if title_id == ME2NX_TITLE_ID and media_id in ME2NX_TESTED_MEDIA_IDS:
+        print("  >> Mass Effect 2 (Xbox 360), media ID %08X: a disc this port is tested with. Good."
               % media_id)
     elif title_id == ME2NX_TITLE_ID:
-        print("  >> Mass Effect (Xbox 360), but media ID %08X: the port is only tested with %08X; this disc"
+        print("  >> Mass Effect 2 (Xbox 360), but media ID %08X: the port is only tested with %08X and %08X; this disc"
               " may not work (see the README, \"Supported editions\")."
-              % (media_id, ME2NX_TESTED_MEDIA_ID))
+              % (media_id, *ME2NX_TESTED_MEDIA_IDS))
     elif title_id is not None:
-        print("  >> Note: this port is Mass Effect (Title ID %08X); this executable has %08X."
+        print("  >> Note: this port is Mass Effect 2 (Title ID %08X); this executable has %08X."
               % (ME2NX_TITLE_ID, title_id))
     print("The image base address and the entry point are the numbers the manifest and the overrides refer to.")
 

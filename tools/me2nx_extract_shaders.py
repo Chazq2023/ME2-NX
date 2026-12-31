@@ -1,13 +1,13 @@
-"""Extracts Mass Effect's shaders from the game's packages into the dump layout the shader build reads
+"""Extracts Mass Effect 2's shaders from the game's packages into the dump layout the shader build reads
 (tools/mac/build_shaders.sh): one file per shader, named as the runtime names a dump, {vs|ps}_{XXH3-64 of the container,
 16 hex digits}.bin, plus index.tsv.
 
-Where they are (2026-12-30): in the ShaderCache objects of the Unreal packages (tools/ue3_package.py), 1,730 of the
-disc's 2,194. Each package carries the shaders of its own materials, so most are there many times: 403,801 in all, 30,135
-different (227 vertex, 29,908 pixel); a third of them in MEInit/Engine.xxx. Each is a plain Xbox 360 shader container,
-the very blob CreateVertexShader / CreatePixelShader receive: big-endian, 0x102A1100 (pixel) or 0x102A1101 (vertex), the
-virtual (header) size at +4 and the microcode size at +8. So the game's shaders can be converted on the computer from the
-disc, with no capture run.
+Where they are (2026-12-31): in the ShaderCache objects of the Unreal packages (tools/ue3_package.py), as in Mass
+Effect 1; and in two loose files, BioGame/CookedXenon/GlobalShaders-Xbox360.bin (the engine's own and the menus') and
+media/effects/SimpleShaders.fxobj. Each package carries the shaders of its own materials, so most are there many times.
+Each is a plain Xbox 360 shader container, the very blob CreateVertexShader / CreatePixelShader receive: big-endian,
+0x102A1100 (pixel) or 0x102A1101 (vertex), the virtual (header) size at +4 and the microcode size at +8. So the game's
+shaders can be converted on the computer from the disc, with no capture run. The program itself (default.xex) has none.
 
   python3 tools/me2nx_extract_shaders.py [--game assets/game_root] [--dlc folder ...] [--out out/shaders/dump] [--only TEXT]
 
@@ -60,12 +60,27 @@ def layout_problem(blob):
     return None
 
 
+def loose_files(folder):
+    """The files that hold containers one after another, outside any package."""
+    for base, folders, files in os.walk(folder):
+        folders.sort()
+        for name in sorted(files):
+            if name.lower().endswith('.fxobj') or name.lower().startswith('globalshaders'):
+                yield os.path.join(base, name)
+
+
 def shaders_of(path):
     """(path, containers found, signatures that are no container, [(digest, container, problem)] new to this worker)."""
-    package = ue3_package.Package(path)
-    data, found, stray, new = bytes(package.data), 0, 0, []
-    caches = sorted((e.offset, e.offset + e.size) for e in package.exports
-                    if package.object_name(e.class_index) == 'ShaderCache')
+    found, stray, new = 0, 0, []
+    if path.lower().endswith('.xxx'):
+        package = ue3_package.Package(path)
+        data = bytes(package.data)
+        caches = sorted((e.offset, e.offset + e.size) for e in package.exports
+                        if package.object_name(e.class_index) == 'ShaderCache')
+    else:
+        with open(path, 'rb') as f:
+            data = f.read()
+        caches = [(0, len(data))]
     starts = [c[0] for c in caches]
     for m in SIGNATURE.finditer(data):
         at = m.start()
@@ -92,6 +107,7 @@ def main():
     ap.add_argument('--jobs', type=int, default=max(1, (os.cpu_count() or 2) // 2))
     args = ap.parse_args()
     paths = [p for folder in [args.game] + args.dlc for p in ue3_package.packages_in(folder)]
+    paths += [p for folder in [args.game] + args.dlc for p in loose_files(folder)]
     if args.only:
         paths = [p for p in paths if any(t in p for t in args.only)]
     if not paths:
@@ -115,7 +131,7 @@ def main():
             f.write('\t'.join(str(x) for x in row) + '\n')
     vertex = sum(r[1] == 'vs' for r in rows.values())
     bad = sum(r[3] != 'ok' for r in rows.values())
-    print(f'{len(paths)} packages, {holders} with shaders: {total} containers, {len(rows)} different ({vertex} vertex, '
+    print(f'{len(paths)} files, {holders} with shaders: {total} containers, {len(rows)} different ({vertex} vertex, '
           f'{len(rows) - vertex} pixel) to {args.out}; {bad} fail a layout check (see index.tsv); {strays} chance matches '
           f'of the signature left out')
 

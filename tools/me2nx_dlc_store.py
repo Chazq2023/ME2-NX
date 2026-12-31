@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""Builds the SD card's DLC store for Mass Effect from your downloaded DLC packages.
+"""Builds the SD card's DLC store for Mass Effect 2 from your downloaded DLC packages.
 
-  python3 tools/me2nx_dlc_store.py SOURCE [--out out/dlc_sd/switch/me2-nx/me1] [--loose] [--keep-loose] [--verify]
+  python3 tools/me2nx_dlc_store.py SOURCE [--out out/dlc_sd/switch/me2-nx/me2] [--loose] [--keep-loose] [--verify]
 
-SOURCE is a folder of Xbox 360 content packages (or a disc image with a content/ folder). Mass Effect's DLC are STFS
-packages (content type 00000002, title 4D5307E8): Bring Down the Sky (PIRS) and Pinnacle Station (LIVE). Packages of
-other titles or types are skipped.
+SOURCE is a folder of Xbox 360 content packages (or a disc image with a content/ folder). Mass Effect 2's DLC are STFS
+packages (LIVE, content type 00000002, title 454108CE): Zaeed, Normandy Crash Site, Firewalker, Kasumi, Overlord, Lair of
+the Shadow Broker, Arrival and Genesis. Packages of other titles or types are skipped.
 
 The console keeps them on the hard drive, where the game finds them with XamContentCreateEnumerator(type 2) and opens
 each with XamContentCreateEx. The SDK's ContentManager answers both from the user data root on the SD card
 (/switch/me2-nx/me2), so this lays them out there the same way:
 
-  <out>/0000000000000000/4D5307E8/00000002/<package file name>/<package file name>.nxpack + .nxidx
-  <out>/0000000000000000/4D5307E8/Headers/00000002/<package file name>.header
+  <out>/0000000000000000/454108CE/00000002/<package file name>/<package file name>.nxpack + .nxidx
+  <out>/0000000000000000/454108CE/Headers/00000002/<package file name>.header
 
 Each package is unpacked on this computer (tools/stfs_extract.py) into <out>.loose/, then packed into one asset pack
 (tools/build_dlc_packs.py, the game pack's format), so the card gets a few files instead of thousands and a mount reads
@@ -39,7 +39,7 @@ import build_dlc_packs  # noqa: E402
 import extract_iso  # noqa: E402
 import stfs_extract  # noqa: E402
 
-ME2NX_TITLE_ID = 0x4D5307E8
+ME2NX_TITLE_ID = 0x454108CE
 MARKETPLACE = 0x00000002
 HDD_DEVICE = 1
 LICENSES_AT = 0x22C   # 16 x (u64 id, u32 bits, u32 flags), big-endian
@@ -110,7 +110,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('source', help='a folder of content packages, or a disc image that holds some')
     ap.add_argument('--out', default='out/dlc_sd/switch/me2-nx/me2',
-                    help='the user data root to fill (default: out/dlc_sd/switch/me2-nx/me1, the card\'s layout)')
+                    help='the user data root to fill (default: out/dlc_sd/switch/me2-nx/me2, the card\'s layout)')
     ap.add_argument('--loose', action='store_true', help='unpacked folders in OUT instead of asset packs')
     ap.add_argument('--keep-loose', action='store_true', help='keep <out>.loose after packing')
     ap.add_argument('--verify', action='store_true', help='reread every pack and check its data checksum')
@@ -133,7 +133,7 @@ def main():
             print(f'[{i}/{len(packages)}] {name}: content type {p.content_type:08X}, not DLC: skipped')
             continue
         if p.title_id != ME2NX_TITLE_ID:
-            print(f'[{i}/{len(packages)}] {name}: title {p.title_id:08X}, not Mass Effect: skipped')
+            print(f'[{i}/{len(packages)}] {name}: title {p.title_id:08X}, not Mass Effect 2: skipped')
             continue
         if len(name) > 42:
             sys.exit(f'{name}: a package file name has at most 42 characters')
