@@ -228,6 +228,45 @@ without figures):
 - **The collection's lists are kept**: a new one each time had its helpers wait for the memory allocator's lock, 3 of 17 ms.
 - The first line of an actor's components is asked for ahead too (`tools/fetch_ahead.py`).
 
+Run 27, a new game on v0.1.1: in the opening on the Normandy the background moved every second frame only, while Shepard
+moved in every one. The cutscene's camera hangs on a bone of a skeleton that is never rendered, so it counted as out of
+sight, and with it more than 10 m away its pose waited. In the 1,768 level packages 427 `CameraActor`s are attached to a
+`SkeletalMeshActor` (423 to a bone) and none to a character or a `BioInert`; a conversation's cameras are the bones of its
+`BioStage`. So only `Pawn`s and `BioInert`s may go without a pose now (`me2nx::MayWait`, test: `tools/tests/pose_rate`);
+`[skeletons]` counts the others. (Changed after run 28, below.)
+
+Run 28, the fix played: the picture moves in every frame (mean change from frame to frame 5.4 to 6.9 in the docking scene;
+v0.1.1 had 0.3, 2.1, 0.3, 2.5 on the Normandy). 27.5 to 30 fps in all 49 stretches of 10 s, 27.9 to 30 on the Presidium.
+What it costs: nearly all the skeletons that went without a pose were such rigs. The levels' `BioPawn`s have
+`bUpdateSkelWhenNotRendered` off (252 of 260 on the Citadel), so the engine leaves theirs out by itself. On the Presidium 1 to
+2 skeletons a frame wait now, 20 before, with 22 to 26 rigs there. The same view of space with 65 rigs took 5.3 ms instead
+of 3.5: 0.03 ms a rig, so about 0.5 ms a frame on the Presidium.
+
+So the rule after run 28 (`me2nx::MayWait`):
+
+- `SkeletalMeshActor`s and everything unknown take every pose.
+- `Pawn`s and all `BioArtPlaceable`s (`BioInert`, `BioDoor`, `BioUseable`, `BioContainer`) may wait: no camera and nothing on
+  a bone hangs on the last three in any level.
+- A `BioStage` may wait while it is more than 80 m from the picture and from the game's camera. The Citadel's rigs are these: 20
+  to 27 stages were loaded where the log counted 22 to 26 rigs, 16 to 18 of them that far away. A conversation reads its
+  cameras in one function, `sub_82736CF8`, from the bones of the stage's own skeleton, and in the 435 stages of the levels
+  no camera is more than 34 m from its stage before an animation moves it. Whether the picture is taken by the player's
+  camera does not tell a conversation from play: it is in both.
+
+Run 29, played with that rule: on the Citadel 9 to 13 stages wait and 11 to 34 skeletons a frame go without a pose in play (1
+to 2 before), cutscenes and conversations right by eye. 26.4 to 30 fps in stretches of 10 s, 30 in most.
+
+The Council's holograms flash in a steady rhythm. The game's hologram material has a flicker of its own (`hFlicker`, a sine
+of the time far faster than the frame rate), so this is taken as the game's look and left alone. Not traced: whether the
+Council's red overlay uses that material.
+
+Their orange glow shines through whoever stands in front of it, and stays for a moment when they are gone. The glow is a
+`BioSunActor`: its sprites are in the foreground group, over everything, and are dimmed by how much of a small sprite is
+visible; it has a fade of its own of 2 s. That test (`sub_827E2D10`) is asked at the end of the depth pass (`sub_824F6890`),
+before the picture is drawn, and the depth pass (`sub_824F6DB0`) can leave out an object whose matrix is not the one of the
+frame before. So the game's own code lets it shine through people who move. Left alone; not compared with an Xbox 360, and
+not traced on the console whether the person in the picture was left out.
+
 The GPU profile's lines have the indices a frame beside the draws, to tell what costs pixels from what costs triangles, and
 `[masked-depth]` says how many leaves' draws go the new way.
 

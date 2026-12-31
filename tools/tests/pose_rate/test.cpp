@@ -2,11 +2,20 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <map>
 #include <memory>
 #include <random>
+#include <string>
 #include <vector>
 
 #include "me2nx_pose_rate.h"
+
+// Objects, classes and names as the game has them: class + 52, the class it derives from + 60, name + 44.
+struct Fake {
+  std::map<uint32_t, uint32_t>* words;
+  uint32_t u32(uint32_t va) const { const auto i = words->find(va); return i == words->end() ? 0 : i->second; }
+  uint16_t u16(uint32_t va) const { const uint32_t w = u32(va & ~3u); return uint16_t(va & 2 ? w : w >> 16); }
+};
 
 int main() {
   int bad = 0;
@@ -80,6 +89,41 @@ int main() {
   must(one.Behind(0xA1000040u) == 0.0f, "an old debt is paid to a new object");
   must(one.Behind(0xA2000000u) == 0.0f, "a debt nobody has");
   must(!one.Waits(*one.Of(0xA1000000u, three)), "back after a while: not a pose");
+
+  // Who may wait: characters, vehicles, placed objects, doors; a stage has a rule of its own. Not what carries a camera, nor a class whose name only begins so.
+  std::map<uint32_t, uint32_t> words;
+  const Fake memory{&words};
+  words[0x82EC2608u] = 0x1000;
+  uint32_t names = 0;
+  const auto name = [&](const std::string& text) {
+    const uint32_t entry = 0x10000 + 0x100 * ++names;
+    for (uint32_t i = 0; i < text.size(); ++i) words[(entry + 16 + 2 * i) & ~3u] |= uint32_t(text[i]) << (i & 1 ? 0 : 16);
+    words[0x1000 + 4 * names] = entry;
+    return names;
+  };
+  std::map<std::string, uint32_t> classes;
+  const auto type = [&](const char* text, const char* from) {
+    const uint32_t at = classes[text] = 0x40000 + 0x100 * uint32_t(classes.size());
+    words[at + 44] = name(text), words[at + 60] = from ? classes.at(from) : 0;
+  };
+  type("Object", nullptr), type("Actor", "Object"), type("Pawn", "Actor"), type("BioPawn", "Pawn"), type("Vehicle", "Pawn");
+  type("BioArtPlaceable", "Actor"), type("BioInert", "BioArtPlaceable"), type("BioUseable", "BioArtPlaceable");
+  type("BioDoor", "BioArtPlaceable"), type("BioStageCamera", "Actor");
+  type("BioStage", "Actor"), type("SkeletalMeshActor", "Actor"), type("CameraActor", "Actor"), type("PawnCamera", "Actor");
+  me2nx::MayWait<Fake> may;
+  for (int again = 0; again < 2; ++again)
+    for (const auto& [text, at] : classes) {
+      const bool ordinary = text == "Pawn" || text == "BioPawn" || text == "Vehicle" || text == "BioArtPlaceable" ||
+                            text == "BioInert" || text == "BioUseable" || text == "BioDoor";
+      const me2nx::Waits right = ordinary ? me2nx::Waits::kOrdinary : text == "BioStage" ? me2nx::Waits::kStage : me2nx::Waits::kNever;
+      words[0x90000 + 52] = at;
+      must(may(memory, 0x90000) == right, ("who may wait: " + text).c_str());
+    }
+  words[classes["BioPawn"] + 44] = words[classes["CameraActor"] + 44];  // the class is gone, another one is at its address
+  words[classes["BioPawn"] + 60] = classes["Actor"], words[0x90000 + 52] = classes["BioPawn"];
+  must(may(memory, 0x90000) == me2nx::Waits::kNever, "an old answer for a new class");
+  words[0x90000 + 52] = 0;
+  must(may(memory, 0x90000) == me2nx::Waits::kNever, "an actor without a class");
   std::puts(bad ? "pose rate: WRONG" : "pose rate: ok");
   return bad != 0;
 }

@@ -12,8 +12,55 @@
 
 #include <array>
 #include <cstdint>
+#include <string_view>
+#include <vector>
 
 namespace me2nx {
+
+// Which actors may go without a pose at all.
+//   kOrdinary: characters and vehicles (Pawn), placed objects, doors and what else can be used (BioArtPlaceable).
+//   kStage: a BioStage, the frame of a conversation. Its cameras are bones of its skeleton, and every camera of a
+//     conversation is read from them (sub_82736CF8), so it needs its pose while the picture is taken from near it. The
+//     cameras of the levels' 435 stages are 34 m from it at most, before an animation moves them.
+//   kNever: everything else. The cameras of a cutscene hang on the bones of a skeleton nobody ever sees (423 of the levels'
+//     CameraActors are attached to a bone of a SkeletalMeshActor, none to one of the above), and with its pose every
+//     second frame the whole picture moves every second frame: run 27, the opening on the Normandy.
+//
+// `Memory` reads the game's: u32(address) and u16(address).
+enum class Waits : uint8_t { kNever, kOrdinary, kStage };
+
+template <class Memory>
+class MayWait {
+ public:
+  Waits operator()(const Memory& m, uint32_t actor) {
+    const uint32_t type = m.u32(actor + 52), name = m.u32(type + 44);
+    for (const Known& k : known_)
+      if (k.type == type && k.name == name) return k.may;
+    Waits may = Waits::kNever;
+    uint32_t depth = 0;
+    for (uint32_t c = type; c && depth < 32 && may == Waits::kNever; c = m.u32(c + 60), ++depth) {  // + 60: its parent
+      if (Is(m, c, "Pawn") || Is(m, c, "BioArtPlaceable")) may = Waits::kOrdinary;
+      if (Is(m, c, "BioStage")) may = Waits::kStage;
+    }
+    if (known_.size() >= 64) known_.clear();
+    known_.push_back({type, name, may});
+    return may;
+  }
+
+ private:
+  struct Known {
+    uint32_t type, name;  // the name too: another class may come to the address
+    Waits may;
+  };
+  static bool Is(const Memory& m, uint32_t object, std::string_view text) {
+    const uint32_t names = m.u32(0x82EC2608u), entry = names ? m.u32(names + 4 * m.u32(object + 44)) : 0;
+    if (!entry) return false;
+    for (uint32_t i = 0; i < text.size(); ++i)
+      if (m.u16(entry + 16 + 2 * i) != uint16_t(text[i])) return false;
+    return m.u16(entry + 16 + 2 * uint32_t(text.size())) == 0;
+  }
+  std::vector<Known> known_;
+};
 
 class PoseRate {
  public:

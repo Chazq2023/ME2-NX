@@ -9,6 +9,8 @@
 // high took every second one. In a cutscene the picture is not taken by the camera the mesh's tick asks for its distance, so
 // the people right in front of it went at half the rate: run 25, the way into the Citadel. No rule may lean on that camera
 // alone.) Less often is only for an actor that
+//   - is a character or a placed object (me2nx::MayWait): a cutscene's cameras hang on skeletons that are never seen. A
+//     conversation's stage may wait too, but only farther than kStage from the picture and the game's camera; and
 //   - was not rendered for a second, and
 //   - is not within kClose of where the picture is taken from (SeenFrom: the rendering thread's own view, right in a
 //     cutscene too) nor of the point the camera looks at: the next shot of a conversation is of it, and
@@ -77,6 +79,7 @@ constexpr uint32_t kTimeSeconds = 740;      // AWorldInfo::TimeSeconds
 constexpr float kUnseen = 1.0f;             // seconds, as the engine's own rule
 constexpr float kClose = 1000.0f;           // 10 m
 constexpr float kShadow = 800.0f;           // 8 m
+constexpr float kStage = 8000.0f;           // 80 m: a stage's own cameras are 34 m from it at most, and animations move them
 
 uint32_t Load(const uint8_t* base, uint32_t va) {
   return __builtin_bswap32(*reinterpret_cast<const uint32_t*>(base + va));
@@ -159,8 +162,15 @@ class Ahead {
   std::array<Entry, 512> entries_{};
 };
 
+struct GameMemory {
+  const uint8_t* base;
+  uint32_t u32(uint32_t va) const { return Load(base, va); }
+  uint16_t u16(uint32_t va) const { return __builtin_bswap16(*reinterpret_cast<const uint16_t*>(base + va)); }
+};
+
 struct Skeletons {
   me2nx::PoseRate rate;
+  me2nx::MayWait<GameMemory> may_wait;
   Ahead ahead;
   const uint32_t unseen_every = uint32_t(REXCVAR_GET(me2nx_unseen_pose_every));
   uint32_t tick = 0;            // me2nx::tick's, the last seen here
@@ -169,7 +179,7 @@ struct Skeletons {
   Point focus;                  // the point the camera looks at
   std::vector<Point> seen, seen_now;  // where the actors rendered in the last second were in the last tick; so far in this
   // For the log, since the last line.
-  uint32_t ticks = 0, frames = 0, unseen = 0, close = 0, tied = 0, waited = 0;
+  uint32_t ticks = 0, frames = 0, unseen = 0, rigs = 0, stages = 0, close = 0, tied = 0, waited = 0;
   double ms = 0.0;
   Point eye;                    // the game's camera, and the angle across its picture in degrees
   float angle = 0.0f;
@@ -195,18 +205,29 @@ uint32_t Every(Skeletons& s, const uint8_t* base, me2nx::PoseRate::Actor& a) {
     return 1;
   }
   a.unseen = true;
+  const me2nx::Waits kind = s.may_wait(GameMemory{base}, a.actor);
+  if (kind == me2nx::Waits::kNever) {
+    ++s.rigs;
+    return 1;
+  }
+  const bool stage = kind == me2nx::Waits::kStage;
+  const float reach = stage ? kStage : kClose;
   const uint64_t frame = g_sa2_game_frames.load(std::memory_order_relaxed);
-  bool known = false, close = s.known && Within(kClose, at, s.focus);
+  bool known = false, close = s.known && (Within(reach, at, s.focus) || (stage && Within(reach, at, s.eye)));
   for (const Eye& e : g_eyes) {
     const uint64_t of = e.frame.load(std::memory_order_acquire);
     if (!of || of + kFresh < frame) continue;
     known = true;
-    close |= Within(kClose, at, {e.x.load(std::memory_order_relaxed), e.y.load(std::memory_order_relaxed),
+    close |= Within(reach, at, {e.x.load(std::memory_order_relaxed), e.y.load(std::memory_order_relaxed),
                                  e.z.load(std::memory_order_relaxed)});
   }
   if (!known || close) {
     ++s.close;
     return 1;
+  }
+  if (stage) {
+    ++s.stages;
+    return s.unseen_every;
   }
   for (const Point& p : s.seen)
     if (Within(kShadow, at, p)) return std::min(s.unseen_every, 2u);
@@ -233,11 +254,11 @@ std::string Report() {
   for (const Eye& e : g_eyes)
     if (e.frame.load() > newest->frame.load()) newest = &e;
   std::string line = fmt::format("a frame: {:.1f} skeletons, {:.2f} ms; {:.1f} not seen for a second ({:.1f} actors of them "
-                                 "close to the camera), {:.1f} moved by their animation or physics; {:.1f} kept their pose; "
+                                 "close to the camera, {:.1f} that may carry a camera, {:.1f} stages far away), {:.1f} moved by their animation or physics; {:.1f} kept their pose; "
                                  "the picture from {:.0f} {:.0f} {:.0f}, the game's camera at {:.0f} {:.0f} {:.0f}, {:.0f} degrees",
-                                 s.ticks / n, s.ms / n, s.unseen / n, s.close / n, s.tied / n, s.waited / n, newest->x.load(),
+                                 s.ticks / n, s.ms / n, s.unseen / n, s.close / n, s.rigs / n, s.stages / n, s.tied / n, s.waited / n, newest->x.load(),
                                  newest->y.load(), newest->z.load(), s.eye.x, s.eye.y, s.eye.z, s.angle);
-  s.ticks = s.frames = s.unseen = s.close = s.tied = s.waited = 0;
+  s.ticks = s.frames = s.unseen = s.rigs = s.stages = s.close = s.tied = s.waited = 0;
   s.ms = 0.0;
   return line;
 }
