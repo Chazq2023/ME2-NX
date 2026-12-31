@@ -215,9 +215,9 @@ class Me2nxApp : public rex::ReXApp {
            // moving mesh was blurred at the greatest speed (ME1-NX, run 6). Mass Effect 2 gives a bias only to its
            // scene's 7e3 target (3, sub_827CFBB0; its resolves take it back, sub_827D0258), so the same here.
            "me2_renut_fixed16_resolve_range = false\n"
-           // The movies' pixel shaders (Y, Cr, Cb, and with alpha; the game compiles them at start): the final pass starts
+           // The movies' pixel shaders (Y, Cr, Cb, and with alpha; in GlobalShaders-Xbox360.bin): the final pass starts
            // at its own size with them, so that the 720p films do not go through the scene's 540p.
-           "me2_renut_ui_native_starters = \"FAB2A8BDFF73AB07,046E437916ECE41E\"\n";
+           "me2_renut_ui_native_starters = \"6056A9EA495B443E,A01A8C2A194093A8\"\n";
   }
 
   void OnPostInitLogging() override {
