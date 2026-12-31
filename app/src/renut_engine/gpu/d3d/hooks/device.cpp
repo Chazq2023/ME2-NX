@@ -72,8 +72,8 @@ REXCVAR_DECLARE(bool, sa2_renut_gamma_ramp);  // sa2-nx (2026-10-20): backend/pr
 extern "C" uint32_t RexSetGuestThreadCoreLayout(int main_core, uint32_t others_mask, int others_preferred);
 
 // Kernel exports the device code uses.
-// ME1-NX (2026-12-30): the game's own GetCurrentThreadId (82A68540: the thread's id through r13), not a kernel export.
-REX_IMPORT(__imp__sub_82A68540, GuestGetCurrentThreadId, u32());
+// ME1-NX (2026-12-30): the game's own GetCurrentThreadId (the thread's id through r13), not a kernel export.
+REX_IMPORT(__imp__sub_82C37050, GuestGetCurrentThreadId, u32());
 REX_IMPORT(__imp__RtlInitializeCriticalSection, RtlInitializeCriticalSection, void(u32));
 REX_IMPORT(__imp__KeQueryPerformanceFrequency, KeQueryPerformanceFrequency, u32());
 REX_IMPORT(__imp__KeGetCurrentProcessType, KeGetCurrentProcessType, u32());
@@ -188,39 +188,39 @@ constexpr u32 kRingDataSize = 1u << 20;
 // and the hardware path sub_8255C3D8; N&B's in brackets.
 // Byte whose 0x80 bit marks a device without GPU hardware (its device-type-2
 // path sets it); D3D's code skips hardware work for it.
-constexpr u32 kDeviceOffsetFlags = 10812;  // [10940] me2: same as N&B
+constexpr u32 kDeviceOffsetFlags = 10940;  // [10940] me2: same as N&B
 constexpr u8 kDeviceFlagNoHardware = 0x80;
 // Byte whose 0x2 bit makes CDevice::SetFence (0x82278528) write each fence's
 // completion value itself instead of waiting for the GPU to. The title device
 // runs without it once created: its fences complete on the render thread.
-constexpr u32 kDeviceOffsetFlags2 = 10813;  // [10941]
+constexpr u32 kDeviceOffsetFlags2 = 10941;  // [10941]
 constexpr u8 kDeviceFlagImmediateFences = 0x02;
 // Pointer to the completed-fence word IsFencePending / BlockOnFence read.
-constexpr u32 kDeviceOffsetFenceCompletion = 10768;  // [10896]
+constexpr u32 kDeviceOffsetFenceCompletion = 10896;  // [10896]
 // Nonzero while a KickOff is in progress (BlockOnFence does not kick then).
 // sa2-nx: the word SA2's CDevice::BlockOnFence (sub_826B3B30) tests [13232].
-constexpr u32 kDeviceOffsetInKickOff = 12944;  // me2: KickOff sub_82AA0BA8, BlockOnFence sub_82AA0CA8
+constexpr u32 kDeviceOffsetInKickOff = 13232;  // me2: KickOff sub_82AA0BA8, BlockOnFence sub_82AA0CA8
 // Side buffer (0x12C0 bytes) every device gets.
-constexpr u32 kDeviceOffsetSideBuffer = 16352;  // [16728]
+constexpr u32 kDeviceOffsetSideBuffer = 16728;  // [16728]
 constexpr u32 kSideBufferSize = 0x12C0;
 // Set to -1 by the device-type-2 path.
-constexpr u32 kDeviceOffsetsMinusOne[] = {21180, 21184, 14560};  // [21560, 21564, 14936] me2: hardware init sub_82AA8A20
+constexpr u32 kDeviceOffsetsMinusOne[] = {21560, 21564, 14936};  // [21560, 21564, 14936] me2: hardware init sub_82AA8A20
 constexpr u32 kDeviceTypeNoHardware = 2;
 // Copied from the global qword at 0x82F49738 into every device.
-constexpr u32 kDeviceOffsetGlobalQword = 10752;  // [10880]
+constexpr u32 kDeviceOffsetGlobalQword = 10880;  // [10880]
 constexpr u32 kGlobalQwordVa = 0x83387E90;  // [0x82F49738] me2: CreateDevice `lis r11,-31945; ld r11,32368(r11)`
 // Hardware-path fields: two critical sections, QueryPerformanceFrequency and
 // its reciprocal as floats, and 41 words set to -1.
-constexpr u32 kDeviceOffsetCriticalSection0 = 14568;  // [14944]
-constexpr u32 kDeviceOffsetCriticalSection1 = 14596;  // [14972]
-constexpr u32 kDeviceOffsetPerfFrequency = 21208;  // [21588]
-constexpr u32 kDeviceOffsetTitleMinusOne = 21320;
+constexpr u32 kDeviceOffsetCriticalSection0 = 14944;  // [14944]
+constexpr u32 kDeviceOffsetCriticalSection1 = 14972;  // [14972]
+constexpr u32 kDeviceOffsetPerfFrequency = 21588;  // [21588]
+constexpr u32 kDeviceOffsetTitleMinusOne = 23380;
 // Import slot holding the address of the kernel's VdGlobalDevice variable.
 // sa2-nx: SA2's (sub_8255C3D8 stores the title device there) [0x820007FC].
-// ME1-NX (2026-12-30): Mass Effect's (Direct3D_CreateDevice sub_82234D98 `lwz r11,2228(0x82000000)`), one for every
-// process type.
+// ME2-NX (2026-12-31): Mass Effect 2's two slots, chosen by the process type as its own code does (the hardware path
+// sub_82A988E0, IsFencePending sub_82A90F98).
 u32 VdGlobalDeviceImportSlot() {
-  return 0x820008B4u;
+  return KeGetCurrentProcessType() == 2 ? 0x82000804u : 0x82000800u;
 }
 
 constexpr u32 kE_OUTOFMEMORY = 0x8007000Eu;
@@ -275,61 +275,61 @@ bool FencePending(const u8 *bytes, u32 fence) {
 // D3D::XenonGpu_Initialize (0x8280EDF8): the register image's power-on
 // values, everything dirty. (Its register writes go into the ring.)
 void XenonGpuInitialize(native::Device d) {
-  d.SetQ(0x2D18, 0x00000000FFFFFFFFull);
+  d.SetQ(0x2E38/*NB:0x2E30*/, 0x00000000FFFFFFFFull);
   for (u32 i = 0; i < 26; ++i)  // texture fetch constants: type 0
     d.SetW(native::off::TextureFetch + i * 24, d.W(native::off::TextureFetch + i * 24) & ~3u);
   for (u32 i = 0; i < 18; ++i) {  // vertex fetch constants: type 1
     const u32 offset = native::off::VertexFetch + i * 8;
     d.SetW(offset, (d.W(offset) & ~3u) | 1);
   }
-  d.SetW(0x283C, 0x20002000);
-  d.SetW(0x2954, 0xFF000);
-  d.SetW(0x2994, 0x10);
+  d.SetW(0x28BC, 0x20002000);
+  d.SetW(0x29D4, 0xFF000);
+  d.SetW(0x2A14, 0x10);
   d.SetW(native::off::ClipControl, d.W(native::off::ClipControl) | 0x80000);
-  d.SetW(0x2904, 0xE);
-  d.SetW(0x2990, 0xE);
-  d.SetW(0x28EC, 8);
-  d.SetW(0x2958, 0xFF100);
-  d.SetW(0x28D4, 4);
+  d.SetW(0x2984, 0xE);
+  d.SetW(0x2A10, 0xE);
+  d.SetW(0x296C, 8);
+  d.SetW(0x29D8, 0xFF100);
+  d.SetW(0x2954, 4);
   // PA_SU_SC_MODE_CNTL vtx_window_offset_enable: one-tile draws are in screen
   // space (see draw.cpp, ComputeViewport).
   d.SetW(native::off::ModeControl, d.W(native::off::ModeControl) | 0x10000);
-  d.SetW(0x284C, 0xFFFFFF);
-  d.SetW(0x2940, 4);
-  d.SetW(0x29C8, 2);
+  d.SetW(0x28CC, 0xFFFFFF);
+  d.SetW(0x29C0, 4);
+  d.SetW(0x2A48, 2);
   for (u32 word = 0; word < 5; ++word)
     d.SetPending(word, ~u64(0));
-  d.SetW(0x2A24, 0xE);
+  d.SetW(0x2AA4, 0xE);
 }
 
 // D3D::InitializeApiState (0x826591E8).
 void InitializeApiState(native::Device d) {
-  const u32 present_interval = d.W(0x33A4);
-  const u32 behavior_flags2 = d.W(0x5598);
+  const u32 present_interval = d.W(0x351C);
+  const u32 behavior_flags2 = d.W(0x5DAC);
   native::InitializeStateTables(d);
-  d.SetW(0x2E88, 5);
-  d.SetW(0x2E8C, 1);
+  d.SetW(0x2FA8/*NB:0x2FA0*/, 5);
+  d.SetW(0x2FAC/*NB:0x2FA4*/, 1);
   native::SetScreenExtentQueryMode(d, 2);  // D3DSEQM_PRECLIP
-  d.SetW(0x2F78, 2);
-  d.SetW(0x2EC0, 0x2A23B9);
-  d.SetH(0x2EBC, 0);
-  d.SetH(0x2EBE, 0);
-  d.SetB(0x2EC4, 0);
-  d.SetB(0x2EC5, 0);
-  d.SetB(0x2EC6, 0);
-  d.SetW(0x2ECC, ~0u);
+  d.SetW(0x3098/*NB:0x3090*/, 2);
+  d.SetW(0x2FE0/*NB:0x2FD8*/, 0x2A23B9);
+  d.SetH(0x2FDC/*NB:0x2FD4*/, 0);
+  d.SetH(0x2FDE/*NB:0x2FD6*/, 0);
+  d.SetB(0x2FE4/*NB:0x2FDC*/, 0);
+  d.SetB(0x2FE5/*NB:0x2FDD*/, 0);
+  d.SetB(0x2FE6/*NB:0x2FDE*/, 0);
+  d.SetW(0x2FEC/*NB:0x2FE4*/, ~0u);
   // Three zero bytes; N&B leaves the fourth from its stack.
-  d.SetW(0x2ED0, 0);
-  d.SetW(0x2EC8, 0x00FF0000);
-  d.SetW(0x2EA0, 1);
-  d.SetW(0x2EA4, 0);
-  d.SetW(0x2EB8, 0);
+  d.SetW(0x2FF0/*NB:0x2FE8*/, 0);
+  d.SetW(0x2FE8/*NB:0x2FE0*/, 0x00FF0000);
+  d.SetW(0x2FC0/*NB:0x2FB8*/, 1);
+  d.SetW(0x2FC4/*NB:0x2FBC*/, 0);
+  d.SetW(0x2FD8/*NB:0x2FD0*/, 0);
   // The default vertex declaration is the device's own, at +0x2FA0.
-  d.SetW(0x2D14, d.va + 0x2E80);
+  d.SetW(0x2E30/*NB:0x2E2C*/, d.va + 0x2FA0);
   d.Dirty(2, 0x80000);
-  d.SetW(0x33A4, present_interval);
-  const u32 flags2 = d.W(0x5598);
-  d.SetW(0x5598, (behavior_flags2 & 1) ? (flags2 | 1) : (flags2 & ~1u));
+  d.SetW(0x351C, present_interval);
+  const u32 flags2 = d.W(0x5DAC);
+  d.SetW(0x5DAC, (behavior_flags2 & 1) ? (flags2 | 1) : (flags2 & ~1u));
   d.SetW(native::off::PredicationSet, 0);
   native::UpdateTilePredicated(d);
   d.SetW(native::off::Predication, ~0u);
@@ -349,7 +349,7 @@ void SetScalerParameters(native::Device d, const be_u32 *scaler) {
     copy[i] = scaler[i];
   copy[6] = copy[10] = scaler[6] ? 3 : 0;
   for (u32 i = 0; i < 14; ++i)
-    d.SetW(0x3424 + i * 4, copy[i]);
+    d.SetW(0x359C + i * 4, copy[i]);
   d.SetB(native::off::Flags2, d.B(native::off::Flags2) | 0x10);
 }
 
@@ -382,10 +382,10 @@ bool InitializePresentationParameters(native::Device d, u32 parameters_va) {
 
   rex::system::X_VIDEO_MODE mode{};
   rex::kernel::xboxkrnl::VdQueryVideoMode(&mode);
-  d.SetW(0x52AC, u32(mode.display_width));
-  d.SetW(0x52B4, u32(mode.display_width));
-  d.SetW(0x52B8, u32(i64(float(mode.refresh_rate) + 0.5f)));
-  d.SetW(0x52B0, u32(mode.display_height));
+  d.SetW(0x5428, u32(mode.display_width));
+  d.SetW(0x5430, u32(mode.display_width));
+  d.SetW(0x5434, u32(i64(float(mode.refresh_rate) + 0.5f)));
+  d.SetW(0x542C, u32(mode.display_height));
 
   if (!p[15])  // DisableAutoFrontBuffer
     RGPU_ERROR("InitializePresentationParameters: an automatic front buffer is not supported");
@@ -404,9 +404,9 @@ bool InitializePresentationParameters(native::Device d, u32 parameters_va) {
     native::SetDepthStencilSurface(d, surface);
   }
   for (u32 i = 0; i < 0x7C / 4; ++i)
-    d.SetW(0x3370 + i * 4, p[i]);
+    d.SetW(0x34E8 + i * 4, p[i]);
   if ((front_format & 0x3FFC0000u) != 0x24900000u)
-    d.SetW(0x33B0, (front_format & 0x3F) | 0x28280100u);
+    d.SetW(0x3528, (front_format & 0x3F) | 0x28280100u);
   SetScalerParameters(d, p + 0x60 / 4);
   // The default gamma: linear, as a piecewise-linear ramp for the front
   // buffer formats 7 and 0x36 (0x32 counts as 6).
@@ -433,7 +433,7 @@ bool InitializePresentationParameters(native::Device d, u32 parameters_va) {
     }
     SetGammaRamp(d, ramp);
   }
-  d.SetW(0x3FCC, ~0u);
+  d.SetW(0x4144, ~0u);
   return true;
 }
 
@@ -443,7 +443,7 @@ bool InitializePresentationParameters(native::Device d, u32 parameters_va) {
 bool InitializeTitleDevice(native::Device d, u32 present_parameters) {
   RtlInitializeCriticalSection(d.va + kDeviceOffsetCriticalSection0);
   RtlInitializeCriticalSection(d.va + kDeviceOffsetCriticalSection1);
-  d.SetW(16336, 0);
+  d.SetW(16712, 0);
 
   // D3D reads the device through the kernel's VdGlobalDevice from any thread
   // (resource locks, blockers).
@@ -529,8 +529,8 @@ u32 Direct3D_CreateDevice_hook(u32 /*adapter*/, u32 device_type, u32 /*unused*/,
     if (!(behavior_flags & 0x100) && !(behavior_flags & 0x3F000000))
       behavior_flags |= 0xC000000;
     WriteU32(bytes, d3d::kDeviceOffsetBehaviorFlags, behavior_flags);
-    WriteU32(bytes, 21180, 0xFFFFFFFFu);
-    WriteU32(bytes, 21184, 0xFFFFFFFFu);
+    WriteU32(bytes, 21560, 0xFFFFFFFFu);
+    WriteU32(bytes, 21564, 0xFFFFFFFFu);
   } else {
     for (u32 offset : kDeviceOffsetsMinusOne)
       WriteU32(bytes, offset, 0xFFFFFFFFu);
@@ -772,14 +772,14 @@ void ConfigureForOnePassZPass(native::Device d, bool flag, u32 tile_count, u32 w
   for (u32 i = 0; i < tile_count; ++i) {
     const u32 x = d.W(native::off::TileOrigins + i * 8);
     const u32 y = d.W(native::off::TileOrigins + i * 8 + 4);
-    d.SetW(0x3220 + i * 4, (y / tile_height) * tiles_per_row + x / tile_width);
+    d.SetW(0x3340/*NB:0x3338*/ + i * 4, (y / tile_height) * tiles_per_row + x / tile_width);
   }
-  d.SetW(0x325C, pitch);
+  d.SetW(0x337C/*NB:0x3374*/, pitch);
   d.SetW(native::off::SurfaceInfo, native::Insert(d.W(native::off::SurfaceInfo), pitch, 18, 14));
   d.Dirty(2, 0x100);
-  d.SetW(0x3260, ((unit + width - 1) / unit) * unit);
+  d.SetW(0x3380/*NB:0x3378*/, ((unit + width - 1) / unit) * unit);
   u64 predicated = d.Q(native::off::PredicatedPending2);
-  if ((d.B(native::off::Flags3) & 0x20) || (d.W(0x2D34) & 0xE0000) != 0x40000)
+  if ((d.B(native::off::Flags3) & 0x20) || (d.W(0x2E54/*NB:0x2E4C*/) & 0xE0000) != 0x40000)
     predicated |= 0x100;
   else
     predicated &= ~u64(0x100);
@@ -810,11 +810,11 @@ u32 D3DDevice_BeginCommandBuffer_hook(u32 device_va, u32 command_buffer, u32 fla
   bw(kBufferFlags) = u32(bw(kBufferFlags)) & ~0x70u;
   for (u32 offset : {0x7Cu, 0x80u, 0x84u, 0x70u, 0x90u, 0x74u, 0x78u})
     bw(offset) = 0u;
-  d.SetW(0x38D8, 8);
+  d.SetW(0x3A50, 8);
   d.SetB(native::off::Flags1, d.B(native::off::Flags1) & 0xDF);
-  d.SetW(0x38CC, 0);
-  d.SetW(0x38C8, bw(kBufferAllocatorSize));
-  for (u32 offset = 0x3358; offset <= 0x336C; offset += 4)
+  d.SetW(0x3A44, 0);
+  d.SetW(0x3A40, bw(kBufferAllocatorSize));
+  for (u32 offset = 0x34D0; offset <= 0x34E4; offset += 4)
     d.SetW(offset, 0);
   native::RewindRing(d);
 
@@ -872,8 +872,8 @@ u32 D3DDevice_BeginCommandBuffer_hook(u32 device_va, u32 command_buffer, u32 fla
     }
     d.SetW(native::off::TilingExtent, extent_x);
     d.SetW(native::off::TilingExtent + 4, extent_y);
-    d.SetW(0x326C, 0);
-    d.SetW(0x3098, 2);
+    d.SetW(0x338C/*NB:0x3384*/, 0);
+    d.SetW(0x31B8/*NB:0x31B0*/, 2);
     if (flags & 0x40) {
       ConfigureForOnePassZPass(d, (flags >> 7) & 1, tile_count, extent_x);
       bw(kBufferFlags) = u32(bw(kBufferFlags)) | 0x20000;
@@ -881,10 +881,10 @@ u32 D3DDevice_BeginCommandBuffer_hook(u32 device_va, u32 command_buffer, u32 fla
   }
   if (flags & 4) {
     d.SetB(native::off::Flags, d.B(native::off::Flags) | 0x40);
-    d.SetW(0x3088, native::Extract(d.W(native::off::DepthControl), 4, 3));
+    d.SetW(0x31A8/*NB:0x31A0*/, native::Extract(d.W(native::off::DepthControl), 4, 3));
     if (d.B(native::off::Flags3) & 0x20) {
       u64 predicated = d.Q(native::off::PredicatedPending2) | (u64(1) << 37);
-      if (d.W(0x3260) != (d.W(native::off::SurfaceInfo) & 0x3FFF))
+      if (d.W(0x3380/*NB:0x3378*/) != (d.W(native::off::SurfaceInfo) & 0x3FFF))
         predicated |= u64(1) << 57;
       d.SetQ(native::off::PredicatedPending2, predicated);
     }
@@ -965,7 +965,7 @@ void D3DDevice_RunCommandBuffer_hook(u32 device_va, u32 command_buffer,
 // render_thread::kMaxFramesAhead ahead.
 // ME1-NX (2026-12-30, run 2: black was drawn as cyan): 14628, where the game's SetGammaRamp (sub_82222618) and its Swap
 // have it. Two entries too early, green's and blue's first entries were the last of the colour before them: full.
-constexpr u32 kSa2DeviceOffsetGammaRamp = 14628;  // me2: N&B 0x3A9C  // sa2-nx: SA2's +0x3A9C (the +404 block)
+constexpr u32 kSa2DeviceOffsetGammaRamp = 15004;  // me2: N&B 0x3A9C  // sa2-nx: SA2's +0x3A9C (the +404 block)
 
 // sa2-nx (2026-10-20): the SDK's core layout (system/xthread.cpp).
 // ME2 (2026-10-26): off. It pins the thread that calls Swap to core 0, which in SA2 is the game-and-drawing thread; in
@@ -1068,7 +1068,7 @@ void D3DDevice_Swap_hook(u32 device_va, u32 front_buffer, u32 /*parameters*/) {
     // The Xbox vblank handler advanced the latter. With no GPU interrupt, publish
     // completion here, after this frame has consumed its buffers and presented.
     if (completed_swap) {
-      if (auto *displayed = GuestPtr<be_u32>(device_va + 16192 /*me2: displayed swaps, flip handler sub_82AA4A38*/))
+      if (auto *displayed = GuestPtr<be_u32>(device_va + 16568 /*me2: displayed swaps, flip handler sub_82AA4A38*/))
         *displayed = completed_swap;
     }
     {
@@ -1113,7 +1113,7 @@ void D3DDevice_InsertCallback_hook(u32 device, u32 /*type*/, u32 callback, u32 c
 // ---------------------------------------------------------------------------
 
 constexpr u32 kDeviceOffsetReferenceCount = 0x3C;
-constexpr u32 kDeviceOffsetOwnerThread = 0x2A08;
+constexpr u32 kDeviceOffsetOwnerThread = 0x2A88;
 constexpr u32 kDeviceCapsVa = 0x821838C8;  // N&B's constant D3DCAPS9
 constexpr u32 kDeviceCapsSize = 0x130;
 constexpr u32 kFusionVa = 0x82F6954C;      // non-zero on a Fusion GPU
@@ -1157,10 +1157,10 @@ void D3DDevice_GetDisplayMode_hook(u32 device_va, u32 /*swap_chain*/, mapped_u32
   const native::Device d = native::DeviceAt(device_va);
   if (!d || !mode)
     return;
-  mode[0] = d.W(0x3370);
-  mode[1] = d.W(0x3374);
-  mode[2] = d.W(0x52B8);
-  mode[3] = d.W(0x3378);
+  mode[0] = d.W(0x34E8);
+  mode[1] = d.W(0x34EC);
+  mode[2] = d.W(0x5434);
+  mode[3] = d.W(0x34F0);
 }
 
 // void D3DDevice_BlockOnFence(DWORD Fence) [0x8228F3B0]: on the device D3D
@@ -1264,22 +1264,22 @@ std::array<u16, 1024> GammaTable(bool inverse) {
 
 // The device's gamma (+0x3A9C, red, green, blue: 256 words each) for the
 // display to pick up; the renderer presents without it.
-constexpr u32 kDeviceOffsetGammaRamp = 0x3920;
+constexpr u32 kDeviceOffsetGammaRamp = 0x3A9C;
 
 void StoreGamma(native::Device d, const be_u16 (&corrected)[768]) {
   if (std::memcmp(corrected, d.bytes + kDeviceOffsetGammaRamp, sizeof(corrected)) == 0)
     return;
   if (KeGetCurrentProcessType() != 2) {
     // The display's pending copy takes the previous ramp first.
-    const u32 pending = d.W(0x557C);
-    if (pending && !(d.W(0x5580) & 0x80000000u)) {
+    const u32 pending = d.W(0x5D90);
+    if (pending && !(d.W(0x5D94) & 0x80000000u)) {
       if (auto *dest = GuestPtr<u8>(pending))
         std::memcpy(dest, d.bytes + kDeviceOffsetGammaRamp, sizeof(corrected));
     }
-    d.SetW(0x5580, d.W(0x5580) | 0x80000000u);
+    d.SetW(0x5D94, d.W(0x5D94) | 0x80000000u);
   }
   std::memcpy(d.bytes + kDeviceOffsetGammaRamp, corrected, sizeof(corrected));
-  d.SetW(0x3FCC, d.W(0x3FCC) | 2);
+  d.SetW(0x4144, d.W(0x4144) | 2);
 }
 
 // D3DDevice_SetGammaRamp's work: the ramp (D3DGAMMARAMP, 3 x 256 words)
@@ -1392,10 +1392,10 @@ void SetFence(u32 device_va) {
   if (bytes[kDeviceOffsetFlags2] & kDeviceFlagImmediateFences) {
     Device d = DeviceAt(device_va);
     const u32 fence = d.W(off::FenceTag);
-    if (!d.W(0x52A0)) {
+    if (!d.W(0x541C)) {
       if (auto *completion = GuestPtr<be_u32>(d.W(off::FenceCompletion))) {
         completion[0] = fence;
-        completion[1] = (d.W(0x38D0) & 3) | d.W(off::Ring);
+        completion[1] = (d.W(0x3A48) & 3) | d.W(off::Ring);
       }
     }
     d.SetW(off::FenceTag, fence + 2);
@@ -1437,25 +1437,28 @@ void SetFence(u32 device_va) {
 // +10944 asks for), run here as the others; it allocates the fence words itself (ours are set first, as before); and the
 // swap ends by calling the function at +13724 if there is one, but nothing in the game ever sets it.
 
-REX_EXTERN(__imp__sub_82811660);  // the game's allocator (size, attributes)
-REX_EXTERN(__imp__sub_82238C20);  // D3D's deferred-work queue and its thread (CDevice*) -> BOOL
-REX_EXTERN(__imp__sub_82218B98);  // the shader GPR / constant buffers (+13404..) (CDevice*) -> BOOL
-REX_EXTERN(__imp__sub_82231290);  // D3D::XenonGpu_Initialize (CDevice*)
-REX_EXTERN(__imp__sub_822349A0);  // D3D::InitializePresentationParameters (CDevice*, D3DPRESENT_PARAMETERS*) -> BOOL
-REX_EXTERN(__imp__sub_82234720);  // D3D::InitializeApiState (CDevice*)
-REX_EXTERN(__imp__sub_8221F3A0);  // the default viewport and window scissor (CDevice*, BOOL)
+REX_EXTERN(__imp__sub_82C3B108);  // the game's allocator (size, attributes)
+REX_EXTERN(__imp__sub_82A7F960);  // the device's PM4 snippets (+23988..) (CDevice*) -> BOOL
+REX_EXTERN(__imp__sub_82A9AC50);  // D3D's deferred-work queue and its thread (CDevice*) -> BOOL
+REX_EXTERN(__imp__sub_82A82980);  // the shader GPR / constant buffers (+13780..) (CDevice*) -> BOOL
+REX_EXTERN(__imp__sub_82A9AFA0);  // D3D::XenonGpu_Initialize (CDevice*)
+REX_EXTERN(__imp__sub_82A98488);  // D3D::InitializePresentationParameters (CDevice*, D3DPRESENT_PARAMETERS*) -> BOOL
+REX_EXTERN(__imp__sub_82A981A8);  // D3D::InitializeApiState (CDevice*)
+REX_EXTERN(__imp__sub_82A8AFB0);  // the default viewport and window scissor (CDevice*, BOOL)
 
 namespace {
 
-constexpr u32 kMe2DeviceFlags3 = 10814;         // the device sets 0x08
-constexpr u32 kMe2DeviceSwapScratch = 10772;    // the swap's scratch word (the ring callback writer reads it)
-constexpr u32 kMe2DeviceDisplayLock = 16336;    // the device zeroes it
-constexpr u32 kMe2DeviceTitleMinusOne = 21320;  // the device's 41 words of -1
-constexpr u32 kMe2nxDeviceCreator = 10760;        // the thread that made the device; the owner word after it is 0
-constexpr u32 kMe2nxDeviceRingList = 13000;       // the ring's segment list; its CDevice* is at +16
-constexpr u32 kMe2nxGlobalQword = 0x82E72138u;    // copied to +10752
+constexpr u32 kMe2DeviceFlags3 = 10942;         // the hardware path sets 0x04
+constexpr u32 kMe2DeviceSwapScratch = 10900;    // the swap's scratch word (the ring callback writer reads it) [10900] {11028}
+constexpr u32 kMe2DeviceDisplayLock = 16712;    // the hardware path zeroes it
+constexpr u32 kMe2DeviceTitleMinusOne = 23380;  // the hardware path's 41 words of -1 (sub_82DAE368)
+constexpr u32 kMe2nxDeviceRingList = 13368;       // the ring's segment list; its CDevice* is at +16
+constexpr u32 kMe2nxDeviceAlloc = 24192, kMe2nxDeviceAllocAttributes = 0x24800000u;  // the device's block
+constexpr u32 kMe2nxDeviceGlobal = 0x833C072Cu;   // where the engine keeps its device
+constexpr u32 kMe2nxGlobalQword = 0x83377E70u;    // copied to +10880
+constexpr u32 kMe2nxBehaviorFlags = 0x0C000001u;
 constexpr u32 kMe2nxSideBufferSize = 4800, kMe2nxSideBufferAttributes = 0xB5800000u;
-constexpr u32 kMe2nxTilingReplay = 0x82238818u;   // EndTiling's ring callback: queues the replay of the tiles' packets
+constexpr u32 kMe2nxTilingReplay = 0x82A9A7C0u;   // EndTiling's ring callback: queues the replay of the tiles' packets
 
 u32 Me2GuestCall(PPCContext &ctx, uint8_t *base, void (*fn)(PPCContext &, uint8_t *), u32 r3, u32 r4 = 0) {
   ctx.r3.u64 = r3;
@@ -1464,13 +1467,14 @@ u32 Me2GuestCall(PPCContext &ctx, uint8_t *base, void (*fn)(PPCContext &, uint8_
   return ctx.r3.u32;
 }
 
-// BOOL Direct3D_CreateDevice(CDevice *pDevice, D3DPRESENT_PARAMETERS*) [sub_82234D98; DA2 sub_82617D20]: XDK 4802's
-// takes a device block the caller made. The engine's device setup sub_826E5960 allocates it (22144 bytes, aligned to
-// 128, cleared, the raw block at device - 4) and sets +21912 = 0x04000001 before the call.
+// HRESULT Direct3D_CreateDevice(D3DPRESENT_PARAMETERS*) [sub_82A7FAD8; ME1 sub_82234D98 took a block the caller made]:
+// the linker left only the presentation parameters. It allocates the device (24192 bytes, aligned to 128, cleared, the raw
+// block at device - 4), fills the fields every device has, runs the hardware path sub_82A988E0 and stores the device in
+// the engine's global. Its one caller is the engine's device setup sub_827CEFB8.
 //
 // The steps of the original in its order, without the GPU: no VdInitializeEngines and graphics interrupt callback, no
-// ring of its own (SetRingBufferParameters), no console configuration (+16340), no debugger counters, no first
-// KickOff, no EDRAM training.
+// console configuration (+16716), no ring of its own (SetRingBufferParameters), no debugger counters, no first KickOff,
+// no EDRAM training.
 void Me2nxCreateDevice(PPCContext &ctx, uint8_t *base) {
   static const bool guest_code_matches = [base] {
     for (const auto &guard : me2nx::kGuestCodeGuards) {
@@ -1478,46 +1482,56 @@ void Me2nxCreateDevice(PPCContext &ctx, uint8_t *base) {
       for (uint32_t i = 0; i < guard.bytes; ++i)
         hash = (hash ^ base[guard.address + i]) * 16777619u;
       if (hash != guard.fnv32) {
-        RGPU_ERROR("ME1 XDK hook validation failed: {} at {:#010x}; expected {:08x}, got {:08x}", guard.name,
+        RGPU_ERROR("ME2 XDK hook validation failed: {} at {:#010x}; expected {:08x}, got {:08x}", guard.name,
                    guard.address, guard.fnv32, hash);
-        RGPU_ERROR("This build needs Mass Effect's original default.xex (version 0.0.0.21) in the game folder");
+        RGPU_ERROR("This build needs Mass Effect 2's original default.xex (version 0.0.0.1) in the game folder");
         return false;
       }
     }
-    RGPU_INFO("ME1 XDK 4802: all {} guest interface guards match", std::size(me2nx::kGuestCodeGuards));
+    RGPU_INFO("ME2 XDK 7978: all {} guest interface guards match", std::size(me2nx::kGuestCodeGuards));
     return true;
   }();
-  const u32 device_va = ctx.r3.u32;
-  const u32 present_parameters = ctx.r4.u32;
-  if (!guest_code_matches || !device_va || !records::Init()) {
-    ctx.r3.u64 = 0;
+  const u32 present_parameters = ctx.r3.u32;
+  *GuestPtr<be_u32>(kMe2nxDeviceGlobal) = 0u;
+  if (!guest_code_matches) {
+    ctx.r3.u64 = 0x80004005u;  // E_FAIL
     return;
   }
+  const auto fail = [&ctx](const char *what) {
+    RGPU_ERROR("Direct3D_CreateDevice: {}", what);
+    ctx.r3.u64 = kE_OUTOFMEMORY;
+  };
+  if (!records::Init())
+    return fail("the renderer's records could not be made");
   if (!g_ring_sink)
     g_ring_sink = records::AllocPhysicalBlock(kRingSinkSize);
   if (!g_ring_data)
     g_ring_data = records::AllocPhysicalBlock(kRingDataSize);
   const u32 fence_va = records::AllocPhysicalBlock(0x80 + 0x20);
-  const u32 side_buffer = Me2GuestCall(ctx, base, __imp__sub_82811660, kMe2nxSideBufferSize, kMe2nxSideBufferAttributes);
-  if (!g_ring_sink || !g_ring_data || !fence_va || !side_buffer) {
-    RGPU_ERROR("Direct3D_CreateDevice: guest allocation failed");
-    ctx.r3.u64 = 0;
-    return;
-  }
+  const u32 block = Me2GuestCall(ctx, base, __imp__sub_82C3B108, kMe2nxDeviceAlloc, kMe2nxDeviceAllocAttributes);
+  const u32 side_buffer = Me2GuestCall(ctx, base, __imp__sub_82C3B108, kMe2nxSideBufferSize, kMe2nxSideBufferAttributes);
+  if (!g_ring_sink || !g_ring_data || !fence_va || !block || !side_buffer)
+    return fail("guest allocation failed");
   std::memset(GuestPtr<u8>(g_ring_sink), 0, kRingSinkSize);
   std::memset(GuestPtr<u8>(fence_va), 0, 0x80 + 0x20);
 
+  const u32 device_va = (block + 131) & ~127u;
+  *GuestPtr<be_u32>(device_va - 4) = block;
+  std::memset(GuestPtr<u8>(device_va), 0, d3d::kDeviceAllocSize);
   native::Device d = native::DeviceAt(device_va);
   u8 *bytes = d.bytes;
   WriteU32(bytes, u32(offsetof(d3d::Device, m_ReferenceCount)), 1);
   d.SetQ(kDeviceOffsetGlobalQword, u64(*GuestPtr<be_u64>(kMe2nxGlobalQword)));
-  WriteU32(bytes, kMe2nxDeviceCreator, GuestGetCurrentThreadId());
-  WriteU32(bytes, kMe2nxDeviceCreator + 4, 0);
-  SetFvfDeclarationAddress(device_va + d3d::kDeviceOffsetFvfDeclaration);
+  WriteU32(bytes, d3d::kDeviceOffsetCreationThreadId, GuestGetCurrentThreadId());
+  WriteU32(bytes, d3d::kDeviceOffsetIsTitleProcess, KeGetCurrentProcessType() == 2 ? 1 : 0);
   WriteU32(bytes, kDeviceOffsetSideBuffer, side_buffer);
+  WriteU32(bytes, d3d::kDeviceOffsetBehaviorFlags, kMe2nxBehaviorFlags);
+  SetFvfDeclarationAddress(device_va + d3d::kDeviceOffsetFvfDeclaration);
+
+  // The hardware path (sub_82A988E0), without the GPU.
   RtlInitializeCriticalSection(device_va + kDeviceOffsetCriticalSection0);
   RtlInitializeCriticalSection(device_va + kDeviceOffsetCriticalSection1);
-  bytes[kMe2DeviceFlags3] |= 0x08;
+  bytes[kMe2DeviceFlags3] |= 0x04;
   WriteU32(bytes, kMe2DeviceDisplayLock, 0);
   if (const u32 global = LoadGuestU32(VdGlobalDeviceImportSlot()))
     *GuestPtr<be_u32>(global) = device_va;
@@ -1525,36 +1539,34 @@ void Me2nxCreateDevice(PPCContext &ctx, uint8_t *base) {
   bytes[kDeviceOffsetFlags2] |= kDeviceFlagImmediateFences;
   WriteU32(bytes, kDeviceOffsetFenceCompletion, fence_va);
   WriteU32(bytes, kMe2DeviceSwapScratch, fence_va + 0x80);
-  // SetRingBufferParameters would set it: the segment allocator sub_8222B738 finds the device through it.
+  // SetRingBufferParameters would set it: the segment allocator sub_82A8F968 finds the device through it.
   WriteU32(bytes, kMe2nxDeviceRingList + 16, device_va);
   native::RewindRing(d);
-  if (!Me2GuestCall(ctx, base, __imp__sub_82238C20, device_va) ||
-      !Me2GuestCall(ctx, base, __imp__sub_82218B98, device_va)) {
-    RGPU_ERROR("Direct3D_CreateDevice: a hardware-path allocation failed");
-    ctx.r3.u64 = 0;
-    return;
-  }
+  if (!Me2GuestCall(ctx, base, __imp__sub_82A7F960, device_va) ||
+      !Me2GuestCall(ctx, base, __imp__sub_82A9AC50, device_va) ||
+      !Me2GuestCall(ctx, base, __imp__sub_82A82980, device_va))
+    return fail("a hardware-path allocation failed");
   for (u32 offset : {kDeviceOffsetsMinusOne[0], kDeviceOffsetsMinusOne[1]})
     WriteU32(bytes, offset, 0xFFFFFFFFu);
-  Me2GuestCall(ctx, base, __imp__sub_82231290, device_va);
-  if (!Me2GuestCall(ctx, base, __imp__sub_822349A0, device_va, present_parameters)) {
-    RGPU_ERROR("Direct3D_CreateDevice: InitializePresentationParameters failed");
-    ctx.r3.u64 = 0;
-    return;
-  }
-  Me2GuestCall(ctx, base, __imp__sub_82234720, device_va);
+  Me2GuestCall(ctx, base, __imp__sub_82A9AFA0, device_va);
+  if (!Me2GuestCall(ctx, base, __imp__sub_82A98488, device_va, present_parameters))
+    return fail("InitializePresentationParameters failed");
+  Me2GuestCall(ctx, base, __imp__sub_82A981A8, device_va);
   native::RewindRing(d);
   const float frequency = float(KeQueryPerformanceFrequency());
   d.SetF(kDeviceOffsetPerfFrequency, frequency);
   d.SetF(kDeviceOffsetPerfFrequency + 4, frequency > 0.0f ? 1.0f / frequency : 0.0f);
-  Me2GuestCall(ctx, base, __imp__sub_8221F3A0, device_va, 0);
-  for (u32 i = 0; i < 41; ++i)
-    WriteU32(bytes, kMe2DeviceTitleMinusOne + i * 4, 0xFFFFFFFFu);
+  Me2GuestCall(ctx, base, __imp__sub_82A8AFB0, device_va, 0);
+  if (KeGetCurrentProcessType() != 2) {
+    for (u32 i = 0; i < 41; ++i)
+      WriteU32(bytes, kMe2DeviceTitleMinusOne + i * 4, 0xFFFFFFFFu);
+  }
   native::RewindRing(d);
   bytes[kDeviceOffsetFlags2] &= u8(~kDeviceFlagImmediateFences);
+  *GuestPtr<be_u32>(kMe2nxDeviceGlobal) = device_va;
   Video::SetGuestDevice(device_va);
   RGPU_INFO("Guest D3D device created at {:#010x}", device_va);
-  ctx.r3.u64 = 1;  // TRUE
+  ctx.r3.u64 = 0;  // S_OK
 }
 
 // ME2's ring segment allocator (sub_82AA0160 (CDevice*, DWORD Dwords); N&B's, {MGR sub_826B3E30}): KickOffSegment,
@@ -1586,8 +1598,8 @@ u32 Me2InsertCallback_hook(u32 device_va, u32 ring, u32 type, u32 callback, u32 
   return ring;
 }
 
-// BOOL D3D's end of the tiled ring (CDevice*, DWORD Tiles, DWORD Flags) [sub_822389E0], called by EndTiling
-// sub_82758B88 only: chains the tiles' segments and submits them to the GPU. 0: no segment was missing.
+// BOOL D3D's end of the tiled ring (CDevice*, DWORD Tiles, DWORD Flags) [sub_82A9AA48; ME1 sub_822389E0], called by
+// EndTiling sub_82A945B0 only: chains the tiles' segments and submits them to the GPU. 0: no segment was missing.
 u32 Me2nxEndTiledRing_hook(u32 device_va, u32 /*tiles*/, u32 /*flags*/) {
   native::Device d = native::DeviceAt(device_va);
   if (!d)
@@ -1601,21 +1613,22 @@ u32 Me2nxEndTiledRing_hook(u32 device_va, u32 /*tiles*/, u32 /*flags*/) {
 
 }  // namespace
 
-// ME1-NX (2026-12-30): Mass Effect's addresses (tools/me2nx_d3d_map.py; DA2's in parentheses). The engine tests its
-// fences in its own code (no D3DDevice_IsFencePending): KickFence keeps the words it reads current.
-BANJO_RENUT_HOOK_RAW(sub_82234D98) {  // Direct3D_CreateDevice (82617D20)
+// ME2-NX (2026-12-31): Mass Effect 2's addresses (tools/me2nx_d3d_map.py; ME1's in parentheses). The engine tests fences
+// with D3DDevice_IsFencePending, as DAO's and unlike ME1's.
+BANJO_RENUT_HOOK_RAW(sub_82A7FAD8) {  // Direct3D_CreateDevice (82234D98)
   Me2nxCreateDevice(ctx, base);
 }
-BANJO_RENUT_HOOK(sub_8222C840, Me2InsertCallback_hook);  // the ring callback writer (8262E928)
-BANJO_RENUT_HOOK(sub_82233AD8, Me2SynchronizeToPresentationInterval_hook);  // (82629A28)
-BANJO_RENUT_HOOK(sub_8222C680, KickOff_hook);  // D3D_CDevice_KickOff (8262ED20)
-BANJO_RENUT_HOOK(sub_8222C418, KickOffSegment_hook);  // D3D_CDevice_KickOffSegment (8262EB98)
-BANJO_RENUT_HOOK(sub_8222B6D0, BeginRingBig_hook);  // D3D_CDevice_BeginRingBig (8262EF58)
-BANJO_RENUT_HOOK(sub_8222B9A8, RingBufferDeviceAllocate_hook);  // D3D_RingBufferDeviceAllocate (8262D858)
-BANJO_RENUT_HOOK(sub_8222BBB0, AllocateInlineData_hook);  // D3D_CDevice_AllocateInlineData (8262DA88)
-BANJO_RENUT_HOOK(sub_8222BD48, Me2NewSegment_hook);  // the ring segment allocator (8262DF78)
-BANJO_RENUT_HOOK(sub_8222CAC8, D3DDevice_SetRingBufferParameters_hook);  // (8262F048)
-BANJO_RENUT_HOOK(sub_82234000, D3DDevice_Swap_hook);  // D3DDevice_Swap (82629E58)
-BANJO_RENUT_HOOK(sub_8222C768, BlockOnFence_hook);  // D3D_CDevice_BlockOnFence (8262DB70)
-BANJO_RENUT_HOOK(sub_8222FA98, CBlocker_Check_hook);  // D3D_CBlocker_Check (82617488)
-BANJO_RENUT_HOOK(sub_822389E0, Me2nxEndTiledRing_hook);  // DA2 does not tile
+BANJO_RENUT_HOOK(sub_82A90C60, Me2InsertCallback_hook);  // the ring callback writer (8222C840)
+BANJO_RENUT_HOOK(sub_82A94BC0, Me2SynchronizeToPresentationInterval_hook);  // (82233AD8)
+BANJO_RENUT_HOOK(sub_82A90A68, KickOff_hook);  // D3D_CDevice_KickOff (8222C680)
+BANJO_RENUT_HOOK(sub_82A90810, KickOffSegment_hook);  // D3D_CDevice_KickOffSegment (8222C418)
+BANJO_RENUT_HOOK(sub_82A8F8A8, BeginRingBig_hook);  // D3D_CDevice_BeginRingBig (8222B6D0)
+BANJO_RENUT_HOOK(sub_82A8FC50, RingBufferDeviceAllocate_hook);  // D3D_RingBufferDeviceAllocate (8222B9A8)
+BANJO_RENUT_HOOK(sub_82A8FE80, AllocateInlineData_hook);  // D3D_CDevice_AllocateInlineData (8222BBB0)
+BANJO_RENUT_HOOK(sub_82A90020, Me2NewSegment_hook);  // the ring segment allocator (8222BD48)
+BANJO_RENUT_HOOK(sub_82A91028, D3DDevice_SetRingBufferParameters_hook);  // (8222CAC8)
+BANJO_RENUT_HOOK(sub_82A950F8, D3DDevice_Swap_hook);  // D3DDevice_Swap (82234000)
+BANJO_RENUT_HOOK(sub_82A90B68, BlockOnFence_hook);  // D3D_CDevice_BlockOnFence (8222C768)
+BANJO_RENUT_HOOK(sub_82A7F888, CBlocker_Check_hook);  // D3D_CBlocker_Check (8222FA98)
+BANJO_RENUT_HOOK(sub_82A90F98, IsFencePending_hook);  // D3DDevice_IsFencePending
+BANJO_RENUT_HOOK(sub_82A9AA48, Me2nxEndTiledRing_hook);  // (822389E0)

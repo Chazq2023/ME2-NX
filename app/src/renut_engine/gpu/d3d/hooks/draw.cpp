@@ -519,7 +519,7 @@ void D3DDevice_BeginTiling_hook(u32 device, u32 /*flags*/, u32 count, u32 rects_
   }
   d.SetW(native::off::TilingExtent, extent_x);
   d.SetW(native::off::TilingExtent + 4, extent_y);
-  d.SetW(0x326C, 0);
+  d.SetW(0x338C/*NB:0x3384*/, 0);
 
   if (!(d.B(native::off::Flags3) & 0x20)) {
     // The largest tile, from its origin: its clear covers a tile of EDRAM.
@@ -532,7 +532,7 @@ void D3DDevice_BeginTiling_hook(u32 device, u32 /*flags*/, u32 count, u32 rects_
     // after the clear.
     float viewport[6];
     for (u32 i = 0; i < 6; ++i)
-      viewport[i] = d.F(0x3050 + i * 4);
+      viewport[i] = d.F(0x3170/*NB:0x3168*/ + i * 4);
     i32 scissor[4];
     for (u32 i = 0; i < 4; ++i)
       scissor[i] = i32(d.W(native::off::ScissorRect + i * 4));
@@ -548,17 +548,17 @@ void D3DDevice_BeginTiling_hook(u32 device, u32 /*flags*/, u32 count, u32 rects_
     native::SetScissorRect(d, scissor[0], scissor[1], scissor[2], scissor[3]);
   }
   if (const auto *color = color_va ? GuestPtr<const u8>(color_va) : nullptr)
-    std::memcpy(d.bytes + 0x3270, color, 16);
+    std::memcpy(d.bytes + 0x3390, color, 16);
   else
-    std::memset(d.bytes + 0x3270, 0, 16);
-  d.SetF(0x3280, 0.0f);  // flt_82000D18
-  d.SetW(0x3284, 0);
+    std::memset(d.bytes + 0x3390, 0, 16);
+  d.SetF(0x33A0, 0.0f);  // flt_82000D18
+  d.SetW(0x33A4, 0);
 
   const u32 target = d.W(native::off::RenderTargets);
-  d.SetW(0x309C, target ? target : d.W(native::off::DepthStencil));
+  d.SetW(0x31BC/*NB:0x31B4*/, target ? target : d.W(native::off::DepthStencil));
   for (u32 i = 0; i < 5; ++i)  // the 4 targets, then depth
     d.SetW(native::off::TilingSurfaces + i * 4, d.W(native::off::RenderTargets + i * 4));
-  d.SetW(0x3098, 2);
+  d.SetW(0x31B8/*NB:0x31B0*/, 2);
   d.SetB(native::off::Flags, d.B(native::off::Flags) | 0x20);
   d.SetW(native::off::PredicationSet, 0);
   native::UpdateTilePredicated(d);
@@ -594,7 +594,7 @@ u32 D3DDevice_EndTiling_hook(u32 device, u32 /*resolve_flags*/, u32 /*rects_va*/
       const u32 tile = native::off::TileRects + i * 16;
       ClearRect rect{i32(d.W(tile)), i32(d.W(tile + 4)), i32(d.W(tile + 8)), i32(d.W(tile + 12))};
       // A tile at the surface's edge resolves to a multiple of 8.
-      const u32 surface = d.W(0x309C);
+      const u32 surface = d.W(0x31BC/*NB:0x31B4*/);
       const auto *s = surface ? GuestPtr<const be_u32>(surface) : nullptr;
       const u32 size = s ? u32(s[9]) : 0;
       if (u32(rect.x2) == (size >> 18) + 1)
@@ -606,8 +606,8 @@ u32 D3DDevice_EndTiling_hook(u32 device, u32 /*resolve_flags*/, u32 /*rects_va*/
                              (d.B(native::off::Flags3) & 0x20) ? 0 : 2);
       const i32 dest_x = i32(d.W(tile)), dest_y = i32(d.W(tile + 4));
       if (i + 1 < count) {
-        Resolve(device, 0x300, &rect, dest_texture, dest_x, dest_y, 0, 0, device + 0x3270,
-                d.F(0x3280), d.W(0x3284), 0);
+        Resolve(device, 0x300, &rect, dest_texture, dest_x, dest_y, 0, 0, device + 0x3390,
+                d.F(0x33A0), d.W(0x33A4), 0);
       } else {
         Resolve(device, 0x300, &rect, dest_texture, dest_x, dest_y, 0, 0, color_va,
                 1.0f /*flt_82000D0C*/, 0, 0);
@@ -625,7 +625,7 @@ u32 D3DDevice_EndTiling_hook(u32 device, u32 /*resolve_flags*/, u32 /*rects_va*/
 
   d.SetB(native::off::Flags3, d.B(native::off::Flags3) & 0xCF);
   d.SetB(native::off::Flags, d.B(native::off::Flags) & 0xDF);
-  d.SetW(0x309C, 0);
+  d.SetW(0x31BC/*NB:0x31B4*/, 0);
   d.SetW(native::off::PredicationSet, 0);
   native::UpdateTilePredicated(d);
   d.SetW(native::off::RunPredicationState, 0);
@@ -680,7 +680,7 @@ void D3DDevice_Present_hook(u32 device) {
   FlushDeferredVertices(device);
   float viewport[6];
   for (u32 i = 0; i < 6; ++i)
-    viewport[i] = d.F(0x3050 + i * 4);
+    viewport[i] = d.F(0x3170/*NB:0x3168*/ + i * 4);
   i32 scissor[4];
   for (u32 i = 0; i < 4; ++i)
     scissor[i] = i32(d.W(native::off::ScissorRect + i * 4));
@@ -696,7 +696,7 @@ void D3DDevice_Present_hook(u32 device) {
   native::SetViewport(d, viewport[0], viewport[1], viewport[2], viewport[3], viewport[4],
                       viewport[5]);
   native::SetScissorRect(d, scissor[0], scissor[1], scissor[2], scissor[3]);
-  native::Swap(device, front_buffer, device + 0x33D0);
+  native::Swap(device, front_buffer, device + 0x3548);
 }
 
 // void D3DDevice_SetVertexShader(D3DDevice*, D3DVertexShader*) [0x8222A858]
@@ -756,15 +756,16 @@ void QueueHostResolve(u32 device, u32 flags, const ClearRect *rect, u32 dest_tex
 // resolves each tile under SetPredication sub_82AA4228 and then ends): BeginTiling and EndTiling are ME2's own too,
 // around the host's tiled targets (SetTilingExtentLocked / SetTilesLocked, as N&B's native hooks above do).
 
-// ME1-NX (2026-12-30): Mass Effect's addresses (tools/me2nx_d3d_map.py; DA2's in parentheses). XDK 4802 has N&B's
-// signatures, as DAO's and DA2's: DrawIndexedVertices has BaseVertexIndex, ClearF passes its Stencil on to the clear, and
-// Resolve has DestLevel, DestSliceOrFace and pParameters. Mass Effect draws its scene in predicated tiles (2x MSAA: 1280 x
-// 512 and 1280 x 208), so BeginTiling and EndTiling are hooked as DAO-NX hooks DAO's.
-REX_EXTERN(__imp__sub_8221F560);  // (82617DF8)
-REX_EXTERN(__imp__sub_82225B80);  // (82629458)
-REX_EXTERN(__imp__sub_822261D0);  // (8262D3D8)
-REX_EXTERN(__imp__sub_827585F0);  // BeginTiling
-REX_EXTERN(__imp__sub_82758B88);  // EndTiling
+// ME2-NX (2026-12-31): Mass Effect 2's addresses (tools/me2nx_d3d_map.py; ME1's in parentheses). Its Direct3D is linked
+// with link-time code generation (D3D9LTCG), which left out every argument that is the same in all of the game's calls:
+//   DrawIndexedVertices has no BaseVertexIndex (0), Resolve no DestLevel (0) and no pParameters (NULL), ClearF no Stencil
+//   (0), BeginTiling no pClearColor and no ClearStencil.
+// The engine draws its scene in predicated tiles as ME1's does, so BeginTiling and EndTiling are hooked too.
+REX_EXTERN(__imp__sub_82A8B168);  // the window scissor (8221F560)
+REX_EXTERN(__imp__sub_82A929F0);  // ClearF (82225B80)
+REX_EXTERN(__imp__sub_82A930B8);  // Resolve (822261D0)
+REX_EXTERN(__imp__sub_82A94258);  // BeginTiling (827585F0)
+REX_EXTERN(__imp__sub_82A945B0);  // EndTiling (82758B88)
 
 namespace {
 
@@ -773,7 +774,7 @@ thread_local bool t_me2_in_begin_tiling = false;
 
 // HRESULT D3DDevice_BeginIndexedVertices(D3DDevice*, D3DPRIMITIVETYPE, INT BaseVertexIndex, UINT NumVertices,
 //     UINT IndexCount, D3DFORMAT IndexDataFormat, UINT VertexStreamZeroStride, void **ppIndexData,
-//     void **ppVertexData) [sub_82227C40; DA2 sub_8262A9E8]: as BeginVertices, with the indices in a scratch of their own; the inline end
+//     void **ppVertexData) [sub_82A8E978; ME1 sub_82227C40]: as BeginVertices, with the indices in a scratch of their own; the inline end
 // restores m_pRing from kDeviceOffsetVerticesRingEnd as BeginVertices'.
 constexpr u32 kIndicesScratchSize = 1u << 20;
 std::mutex g_indices_scratch_mutex;
@@ -823,22 +824,25 @@ u32 Me2BeginIndexedVertices(u32 device, u32 primitive, u32 base_vertex, u32 num_
 
 }  // namespace
 
-BANJO_RENUT_HOOK(sub_82228178, D3DDevice_DrawVertices_hook);  // (8262AFC8)
-// void D3DDevice_DrawIndexedVertices(D3DDevice*, D3DPRIMITIVETYPE, INT BaseVertexIndex, UINT StartIndex, UINT IndexCount)
-BANJO_RENUT_HOOK(sub_82228568, D3DDevice_DrawIndexedVertices_hook);  // (8262B3E0)
-BANJO_RENUT_HOOK(sub_82227760, D3DDevice_BeginVertices_hook);  // (8262A4E0)
+BANJO_RENUT_HOOK(sub_82A8EE90, D3DDevice_DrawVertices_hook);  // (82228178)
+BANJO_RENUT_HOOK(sub_82A8E498, D3DDevice_BeginVertices_hook);  // (82227760)
+
+// void D3DDevice_DrawIndexedVertices(D3DDevice*, D3DPRIMITIVETYPE, UINT StartIndex, UINT IndexCount): BaseVertexIndex is 0.
+BANJO_RENUT_HOOK_RAW(sub_82A8F280) {  // (82228568)
+  D3DDevice_DrawIndexedVertices_hook(ctx.r3.u32, ctx.r4.u32, 0, ctx.r5.u32, ctx.r6.u32);
+}
 
 // BeginIndexedVertices: nine arguments, the ninth (ppVertexData) in the caller's argument words at +84.
-BANJO_RENUT_HOOK_RAW(sub_82227C40) {  // (8262A9E8)
+BANJO_RENUT_HOOK_RAW(sub_82A8E978) {  // (82227C40)
   if (g_me2_draw_prepare)
     g_me2_draw_prepare(base, ctx.r3.u32);
   ctx.r3.u64 = Me2BeginIndexedVertices(ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32, ctx.r8.u32,
                                        ctx.r9.u32, ctx.r10.u32, LoadU32(ctx.r1.u32 + 84));
 }
 
-// The window offset and scissor writer (CDevice*, x1, y1, x2, y2) [sub_8221F560; DA2 sub_82617DF8]: its untiled path
+// The window offset and scissor writer (CDevice*, x1, y1, x2, y2) [sub_82A8B168; ME1 sub_8221F560]: its untiled path
 // writes the registers into the ring without the WindowPacket shadow Renut reads. Mirror those values.
-BANJO_RENUT_HOOK_RAW(sub_8221F560) {
+BANJO_RENUT_HOOK_RAW(sub_82A8B168) {
   const u32 device = ctx.r3.u32;
   const u32 words[] = {0u,
       ((ctx.r5.u32 << 16) & 0x3FFF0000u) | (ctx.r4.u32 & 0x3FFFu),
@@ -847,32 +851,31 @@ BANJO_RENUT_HOOK_RAW(sub_8221F560) {
     for (u32 i = 0; i < 3; ++i) packet[i] = words[i];
     Me2WatchMark(device + native::off::WindowOffset, 12);  // me2-nx-deko (2026-11-04): the watched device chunks
   }
-  __imp__sub_8221F560(ctx, base);
+  __imp__sub_82A8B168(ctx, base);
 }
 
-// void D3DDevice_ClearF(D3DDevice*, DWORD Flags, const D3DRECT *pRect, const D3DVECTOR4 *pColor, float Z,
-//     DWORD Stencil) [sub_82225B80; DA2 sub_82629458]: Z in f1 (r7's slot), Stencil in r8.
-BANJO_RENUT_HOOK_RAW(sub_82225B80) {
+// void D3DDevice_ClearF(D3DDevice*, DWORD Flags, const D3DRECT *pRect, const D3DVECTOR4 *pColor, float Z)
+//     [sub_82A929F0; ME1 sub_82225B80]: Z in f1. ME1's Stencil in r8 is gone: 0 in every call.
+BANJO_RENUT_HOOK_RAW(sub_82A929F0) {
   const u32 device = ctx.r3.u32, flags = ctx.r4.u32, rect_va = ctx.r5.u32, color_va = ctx.r6.u32;
   ClearRect rect;
   const bool has_rect = !t_me2_in_begin_tiling && rect_va && ReadRect(rect_va, rect);
   float color[4] = {0, 0, 0, 0};
   if (color_va)
     ReadVector4(color_va, color);
-  QueueHostClear(device, flags, has_rect ? &rect : nullptr, color, float(ctx.f1.f64), ctx.r8.u32);
-  __imp__sub_82225B80(ctx, base);
+  QueueHostClear(device, flags, has_rect ? &rect : nullptr, color, float(ctx.f1.f64), 0);
+  __imp__sub_82A929F0(ctx, base);
 }
 
 // void D3DDevice_Resolve(D3DDevice*, DWORD Flags, const D3DRECT *pSourceRect, D3DBaseTexture *pDestTexture,
-//     const D3DPOINT *pDestPoint, UINT DestLevel, UINT DestSliceOrFace, const D3DVECTOR4 *pClearColor, float ClearZ,
-//     DWORD ClearStencil, const D3DRESOLVE_PARAMETERS *pParameters) [sub_822261D0; DA2 sub_8262D3D8]: DestLevel in r8,
-// DestSliceOrFace in r9, pClearColor in r10 (NULL: D3D's default colour), ClearZ in f1 (the ninth slot, +84),
-// ClearStencil in the caller's argument word at +92 (the tenth slot; the engine's tiled resolve sub_826E72F8 clears it
-// there). DA2's is a wrapper around a body with two more arguments; Mass Effect's is the function itself.
-BANJO_RENUT_HOOK_RAW(sub_822261D0) {
+//     const D3DPOINT *pDestPoint, UINT DestSliceOrFace, const D3DVECTOR4 *pClearColor, float ClearZ, DWORD ClearStencil)
+//     [sub_82A930B8; ME1 sub_822261D0]: DestSliceOrFace in r8 (a cube's face in the engine's sub_827D0258), pClearColor in
+// r9 (NULL: D3D's default colour), ClearZ in f1 (r10's slot), ClearStencil in the caller's argument word at +84 (read at
+// 82A93454). ME1's DestLevel and pParameters are gone: always 0.
+BANJO_RENUT_HOOK_RAW(sub_82A930B8) {
   const u32 device = ctx.r3.u32, flags = ctx.r4.u32, rect_va = ctx.r5.u32, dest_texture = ctx.r6.u32;
-  const u32 point_va = ctx.r7.u32, dest_level = ctx.r8.u32, dest_slice = ctx.r9.u32, color_va = ctx.r10.u32;
-  const u32 clear_stencil = LoadU32(ctx.r1.u32 + 92);
+  const u32 point_va = ctx.r7.u32, dest_level = 0, dest_slice = ctx.r8.u32, color_va = ctx.r9.u32;
+  const u32 clear_stencil = LoadU32(ctx.r1.u32 + 84);
   ClearRect rect;
   const bool has_rect = rect_va && ReadRect(rect_va, rect);
   i32 dest_x = 0, dest_y = 0;
@@ -882,13 +885,12 @@ BANJO_RENUT_HOOK_RAW(sub_822261D0) {
   }
   QueueHostResolve(device, flags, has_rect ? &rect : nullptr, dest_texture, dest_x, dest_y, dest_level, dest_slice,
                    color_va, float(ctx.f1.f64), clear_stencil);
-  __imp__sub_822261D0(ctx, base);
+  __imp__sub_82A930B8(ctx, base);
 }
 
-// void D3DDevice_BeginTiling(D3DDevice*, DWORD Flags, DWORD Count, const D3DRECT *pTileRects,
-//     const D3DVECTOR4 *pClearColor, float ClearZ, DWORD ClearStencil) [sub_827585F0; DAO sub_82DA0718], called by the
-// engine's sub_826E7130.
-BANJO_RENUT_HOOK_RAW(sub_827585F0) {
+// void D3DDevice_BeginTiling(D3DDevice*, DWORD Flags, DWORD Count, const D3DRECT *pTileRects, float ClearZ)
+//     [sub_82A94258; ME1 sub_827585F0], called by the engine's sub_827CE090.
+BANJO_RENUT_HOOK_RAW(sub_82A94258) {
   const u32 device = ctx.r3.u32, count = ctx.r5.u32, rects_va = ctx.r6.u32;
   std::vector<ClearRect> tiles;
   for (u32 i = 0; i < count; ++i) {
@@ -910,16 +912,16 @@ BANJO_RENUT_HOOK_RAW(sub_827585F0) {
     });
   }
   t_me2_in_begin_tiling = true;
-  __imp__sub_827585F0(ctx, base);
+  __imp__sub_82A94258(ctx, base);
   t_me2_in_begin_tiling = false;
 }
 
-// HRESULT D3DDevice_EndTiling(D3DDevice*, ...) [sub_82758B88; DAO sub_82DA0A88], called by the engine's sub_826E72F8
+// HRESULT D3DDevice_EndTiling(D3DDevice*, ...) [sub_82A945B0; ME1 sub_82758B88], called by the engine's sub_827CE238
 // after its per-tile resolves. The replay it queues for the deferred-work thread is dropped (device.cpp).
-BANJO_RENUT_HOOK_RAW(sub_82758B88) {
+BANJO_RENUT_HOOK_RAW(sub_82A945B0) {
   const u32 device = ctx.r3.u32;
   FlushDeferredVertices(device);
-  __imp__sub_82758B88(ctx, base);
+  __imp__sub_82A945B0(ctx, base);
   if (!IsRecordingCommandBuffer(device)) {
     render_thread::Queue([] {
       SetTilingExtentLocked(0, 0);

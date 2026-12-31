@@ -7,8 +7,8 @@
 // value is there already. This set remembers the depth pass's draws of a frame; the colour draw of one of them goes
 // without the depth write, and the renderer then tests the depth first (constant 909, render/pipeline.cpp).
 //
-// "The same" is exact: the index range, the vertex buffer, the object's matrix (vertex constants c1-c4, where the
-// game's vertex shaders for meshes have it) and the depth target since its last clear.
+// "The same" is exact: the index range, the vertex buffer, the object's matrix (kMaskedMatrixRegister) and the depth
+// target since its last clear.
 #pragma once
 
 #include <array>
@@ -17,6 +17,11 @@
 #include <cstring>
 
 namespace renut::gpu {
+
+// The first of the four vertex constants with the object's matrix. ME2-NX (2026-12-31): LocalToWorld is c5-c8 in every
+// mesh shader of Mass Effect 2 that has it, depth pass and colour alike (c0-c3 the view and projection, c4 the camera;
+// read from the shaders' own constant tables). The others are camera-facing particles (c7-c9). Mass Effect 1 had c1-c4.
+inline constexpr uint32_t kMaskedMatrixRegister = 5;
 
 class MaskedDepthSet {
  public:

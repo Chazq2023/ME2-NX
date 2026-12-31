@@ -91,8 +91,8 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call,
 
 // sa2-nx (2026-10-20, sa2_renut_chain_reuse): set by backend/queued.cpp around a draw of its delta chain
 // (sa2_renut_snapshot_deltas): the device chunks that changed since the chain's previous draw. The chain's chunks: the
-// 28 of 64 bytes before the float constants (device bytes 0-1791), then 39 from the bool constants on (9984-12431,
-// the last one 16 bytes). 'seq' numbers the chain's draws (consecutive, from 2; a whole copy marks every chunk); 0 for
+// 30 of 64 bytes before the float constants (device bytes 0-1919), then 41 from the bool constants on (10112-12719,
+// the last one 48 bytes). 'seq' numbers the chain's draws (consecutive, from 2; a whole copy marks every chunk); 0 for
 // any other draw. A memo of a draw's derived state is valid for the next draw when its seq is the memo's + 1 and none
 // of the chunks it reads changed.
 // ME2 (2026-10-28, me2_renut_repeat_draws): consts_changed, whether any float constant may have changed as well (the
@@ -103,8 +103,8 @@ struct ChainHint {
   bool consts_changed = true;
 };
 extern ChainHint g_chain_hint;
-constexpr u32 kChainHeadChunks = 28;
-constexpr u32 kChainTailBegin = 9984;
+constexpr u32 kChainHeadChunks = 30;
+constexpr u32 kChainTailBegin = 10112;
 // The chain chunk of a device byte outside the float constants.
 constexpr u32 ChainChunkOf(u32 device_offset) {
   return device_offset < kChainTailBegin ? device_offset / 64 : kChainHeadChunks + (device_offset - kChainTailBegin) / 64;
@@ -123,7 +123,7 @@ inline bool ChainChanged(const ChainHint &h, u32 first, u32 last) {
 inline bool PipelineKeyStateChanged(const ChainHint &h) {
   constexpr uint64_t mask = [] {
     uint64_t bits = 0;
-    for (u32 c = ChainChunkOf(9984); c <= ChainChunkOf(10471); ++c)
+    for (u32 c = ChainChunkOf(10112); c <= ChainChunkOf(10599); ++c)
       bits |= uint64_t(1) << c;
     constexpr u32 first = u32(offsetof(d3d::Device, m_PointPacket));
     constexpr u32 last = first + sizeof(d3d::Device::m_PointPacket) - 1;

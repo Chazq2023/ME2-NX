@@ -81,7 +81,7 @@ REXCVAR_DEFINE_BOOL(sa2_renut_capture_batches, true, "SA2/Renderer",
 REXCVAR_DEFINE_BOOL(sa2_renut_snapshot_deltas_narrow, true, "SA2/Renderer",
                     "Renut's renderer (sa2_renut_snapshot_deltas): the game thread compares only the device chunks the "
                     "render thread reads (40 of 77: not the dirty masks, ring pointers and call tables before the fetch "
-                    "constants, nor the private words from 10752 to 11519, which only the hooks use on the live "
+                    "constants, nor the private words from 11008 to 12223, which only the hooks use on the live "
                     "device). The second console run: comparing all 77 was 9 % of the game thread. Off: all 77")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(sa2_renut_deferred_chain, true, "SA2/Renderer",
@@ -407,12 +407,12 @@ constexpr u32 DeltaChunkSize(u32 i) {
 // swap flags: the hooks read and write them on the live device). Their chunks are not compared; the render thread's
 // device keeps them as the frame's whole copy had them.
 constexpr u32 kDeltaUnreadEnd = kDeltaVertexF - 0x300;  // 0x400: the fetch constants' start
-constexpr u32 kDeltaPrivateUnreadBegin = 10752, kDeltaPrivateUnreadEnd = 11520;  // ME1-NX: to the start of the 64-byte chunk with the vertex declaration word (11540)
+constexpr u32 kDeltaPrivateUnreadBegin = 10880, kDeltaPrivateUnreadEnd = 11776;  // me2-nx-deko: N&B/ME2 10880 to the 64-byte chunk before the vertex declaration (11824)
 constexpr bool DeltaChunkRead(u32 i) {
   const u32 at = DeltaChunkOffset(i);
   return !(at < kDeltaUnreadEnd || (at >= kDeltaPrivateUnreadBegin && at + 64 <= kDeltaPrivateUnreadEnd));
 }
-static_assert(kDeltaUnreadEnd == 0x400 && kDeltaUnreadEnd % kDeltaUnitBytes == 0);
+static_assert(kDeltaUnreadEnd == 0x480 && kDeltaUnreadEnd % kDeltaUnitBytes == 0);
 static_assert((kDeltaPrivateUnreadBegin - kDeltaTailBegin) % kDeltaUnitBytes == 0 &&
               (kDeltaPrivateUnreadEnd - kDeltaTailBegin) % kDeltaUnitBytes == 0);
 static_assert(d3d::kDeviceOffsetVertexDeclaration >= kDeltaPrivateUnreadEnd);
@@ -450,7 +450,7 @@ constexpr bool DeltaByteRead(u32 at) {
 // chunk b below the float constants and b - 128 from the bool constants on (the float constants go by m_Pending).
 constexpr u32 kWatchTailFirst = kDeltaTailBegin / kDeltaUnitBytes;  // 156
 static_assert(kDeltaTailBegin % kDeltaUnitBytes == 0 && kWatchTailFirst - kDeltaHeadChunks == 128);
-static_assert(kDeltaHeadChunks == 28 && kDeltaChunks == 67 && d3d::kDeviceSnapshotSize <= 256 * kDeltaUnitBytes);
+static_assert(kDeltaHeadChunks == 30 && kDeltaChunks == 71 && d3d::kDeviceSnapshotSize <= 256 * kDeltaUnitBytes);
 // The delta chunks a list compares, as a mask (bit i % 64 of word i / 64).
 struct DeltaChunkMask {
   uint64_t w[2] = {};

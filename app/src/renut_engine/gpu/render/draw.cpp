@@ -2055,7 +2055,7 @@ ViewportState ComputeViewport(const GuestDevice &device, const Targets &t) {
   key[8] = dev.m_WindowPacket.WindowOffset;
   key[9] = dev.m_WindowPacket.WindowScissorTL;
   key[10] = dev.m_WindowPacket.WindowScissorBR;
-  key[11] = device.U32(0x2940);
+  key[11] = device.U32(0x29C0);
   key[12] = u32(one_tile) | (banjo::renut_gpu::HalfPixelOffsetOn() ? 2u : 0u);
   key[13] = one_tile ? u32(tile.x1) : 0;
   key[14] = one_tile ? u32(tile.y1) : 0;
@@ -2131,7 +2131,7 @@ ViewportState ComputeViewportSlow(const GuestDevice &device, const Targets &t) {
   // positions are the host's plus half a pixel, as Xenia offsets the viewport (draw_util). Without it everything drew
   // half a pixel up-left; the depth of field's 320x180 passes, whose blur taps are one-sided, shifted their result a
   // whole texel: the orange halo above Kazooie's crest. Not in the scissor (whole pixels).
-  const float pixel_center = (banjo::renut_gpu::HalfPixelOffsetOn() && !(device.U32(0x2940) & 1)) ? 0.5f : 0.0f;
+  const float pixel_center = (banjo::renut_gpu::HalfPixelOffsetOn() && !(device.U32(0x29C0) & 1)) ? 0.5f : 0.0f;
   // me2-nx-deko (2026-10-25, me2_renut_msaa_viewport_fix): the Xbox 360's Direct3D moves the viewport of a 2x target by
   // (-1/4, +1/4) pixel, for the Xenos's own 2x sample positions (captured: ME2's base pass at 0.25, 0.75 where its 1x
   // passes are at 0.5, 0.5). The host's samples are elsewhere, so the 2x scene landed a quarter pixel off the 1x
@@ -5419,7 +5419,8 @@ MaskedDraw MaskedDrawOf(const PipelineKey &key, u32 dc) {
 }
 
 uint64_t MaskedMatrix(const FloatConstants &vs) {
-  const u8 *const rows[4] = {vs.Register(1), vs.Register(2), vs.Register(3), vs.Register(4)};
+  const u8 *const rows[4] = {vs.Register(kMaskedMatrixRegister), vs.Register(kMaskedMatrixRegister + 1),
+                              vs.Register(kMaskedMatrixRegister + 2), vs.Register(kMaskedMatrixRegister + 3)};
   return MaskedDepthMatrix(rows);
 }
 
@@ -5510,35 +5511,30 @@ uint64_t g_texture_push_seq = 0, g_texture_push_count = 0;
 // vertex fetch constants (the same), chunk 56 the vertex declaration word at 11824 [chunk 63, 12224], chunks 66-69 the
 // index buffer, targets, streams, strides and textures, 12416-12671 [72-75, 12800-13055]. The shader pointers (12700,
 // 12704) are past them: a new shader is a changed chunk, the full path.
-// ME1-NX (2026-12-30): Mass Effect's device (XDK 4802): the constants start 128 bytes earlier, so the texture fetch slots
-// 24-25 and the vertex fetch constants are chunks 25-27; the declaration word is at 11540 in chunk 52; the index buffer,
-// targets, streams, strides and the first texture slots are at 12156-12351 in chunks 61-64. Chunk 65 (12352) holds texture
-// slots 22-25 together with the viewport, the scissor and the pixel shader: it is not an allowed chunk, so a change
-// there takes the full path.
-constexpr u32 kFastHeadFirst = 1600, kFastHeadCount = 48;    // chunk 25's texture fetch slots 24-25, before the vertex fetches
-constexpr u32 kFastDeclFirst = 11520, kFastDeclCount = 64;   // chunk 52 whole (the vertex declaration word is in it)
-constexpr u32 kFastTailFirst = 12096, kFastTailCount = 256;  // chunks 61-64: index buffer, targets, streams, strides, textures 0-21
-constexpr u32 kFastStreamsGap = 12244;  // the 4 bytes between the stream sources and the strides
-static_assert(ChainChunkOf(1599) == 24 && ChainChunkOf(kFastHeadFirst) == 25 && ChainChunkOf(1791) == 27 &&
-              kChainHeadChunks == 28);
-static_assert(ChainChunkOf(kFastDeclFirst) == 52 && ChainChunkOf(kFastDeclFirst + kFastDeclCount - 1) == 52 &&
-              ChainChunkOf(kFastDeclFirst - 1) == 51 && ChainChunkOf(kFastDeclFirst + kFastDeclCount) == 53);
-static_assert(ChainChunkOf(kFastTailFirst) == 61 && ChainChunkOf(kFastTailFirst - 1) == 60 &&
-              ChainChunkOf(kFastTailFirst + kFastTailCount - 1) == 64 &&
-              ChainChunkOf(kFastTailFirst + kFastTailCount) == 65);
+// ME2-NX (2026-12-31): Mass Effect 2's device (XDK 7978) has these numbers too. (Mass Effect 1's, XDK 4802, had others.)
+constexpr u32 kFastHeadFirst = 1728, kFastHeadCount = 48;    // chunk 27's texture fetch slots 24-25, before the vertex fetches
+constexpr u32 kFastDeclFirst = 11776, kFastDeclCount = 64;   // chunk 56 whole (the vertex declaration word is in it)
+constexpr u32 kFastTailFirst = 12416, kFastTailCount = 256;  // chunks 66-69: index buffer, targets, streams, strides, textures
+constexpr u32 kFastStreamsGap = 12532;  // the 4 bytes between the stream sources and the strides
+static_assert(ChainChunkOf(1727) == 26 && ChainChunkOf(kFastHeadFirst) == 27 && ChainChunkOf(1919) == 29 &&
+              kChainHeadChunks == 30);
+static_assert(ChainChunkOf(kFastDeclFirst) == 56 && ChainChunkOf(kFastDeclFirst + kFastDeclCount - 1) == 56 &&
+              ChainChunkOf(kFastDeclFirst - 1) == 55 && ChainChunkOf(kFastDeclFirst + kFastDeclCount) == 57);
+static_assert(ChainChunkOf(kFastTailFirst) == 66 && ChainChunkOf(kFastTailFirst - 1) == 65 &&
+              ChainChunkOf(kFastTailFirst + kFastTailCount - 1) == 69 &&
+              ChainChunkOf(kFastTailFirst + kFastTailCount) == 70);
 static_assert(d3d::kDeviceOffsetVertexDeclaration >= kFastDeclFirst &&
               d3d::kDeviceOffsetVertexDeclaration + 4 <= kFastDeclFirst + kFastDeclCount);
-static_assert(d3d::kDeviceOffsetIndexBuffer == 12156 && d3d::kDeviceOffsetRenderTargets == 12160 &&
-              d3d::kDeviceOffsetDepthStencil == 12176 && d3d::kDeviceOffsetStreamSources == 12180 &&
-              d3d::kDeviceOffsetStreamSources + 4 * 16 == kFastStreamsGap && d3d::kDeviceOffsetStreamStrides == 12248 &&
-              d3d::kDeviceOffsetTextures == 12264 &&
+static_assert(d3d::kDeviceOffsetIndexBuffer == 12444 && d3d::kDeviceOffsetRenderTargets == 12448 &&
+              d3d::kDeviceOffsetDepthStencil == 12464 && d3d::kDeviceOffsetStreamSources == 12468 &&
+              d3d::kDeviceOffsetStreamSources + 4 * 16 == kFastStreamsGap && d3d::kDeviceOffsetStreamStrides == 12536 &&
+              d3d::kDeviceOffsetTextures == 12552 &&
               d3d::kDeviceOffsetIndexBuffer >= kFastTailFirst &&
               d3d::kDeviceOffsetTextures < kFastTailFirst + kFastTailCount &&
               d3d::kDeviceOffsetPixelShader >= kFastTailFirst + kFastTailCount &&
               d3d::kDeviceOffsetVertexShader >= kFastTailFirst + kFastTailCount);
-constexpr uint64_t kFastAllowed0 = (1ull << 25) | (1ull << 26) | (1ull << 27) | (1ull << 52) | (1ull << 61) |
-                                   (1ull << 62) | (1ull << 63);
-constexpr uint64_t kFastAllowed1 = 1ull << (64 - 64);
+constexpr uint64_t kFastAllowed0 = (1ull << 27) | (1ull << 28) | (1ull << 29) | (1ull << 56);
+constexpr uint64_t kFastAllowed1 = (1ull << (66 - 64)) | (1ull << (67 - 64)) | (1ull << (68 - 64)) | (1ull << (69 - 64));
 
 struct DrawFastPathState {
   uint64_t seq = 0;
@@ -6131,7 +6127,7 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
   // texture's header words the same. The memo hit's work is done again for each slot (its transitions and counters).
   TexturesReuse &treuse = g_treuse;  // ME2 (me2_renut_draw_fastpath): at file scope, the fast path moves its seq
   bool textures_reused = targets_reuse_on && chain.seq && chain.seq == treuse.seq + 1 && treuse.mask == texture_mask &&
-                         !ChainChanged(chain, 1024, 1647) && !ChainChanged(chain, d3d::kDeviceOffsetTextures, d3d::kDeviceOffsetTextures + 4 * d3d::kTextureFetchSlots - 1) &&
+                         !ChainChanged(chain, 1152, 1775) && !ChainChanged(chain, d3d::kDeviceOffsetTextures, d3d::kDeviceOffsetTextures + 4 * d3d::kTextureFetchSlots - 1) &&
                          treuse.frame == TextureFrameLocked() && treuse.epoch == g_texture_epoch &&
                          treuse.depth_epoch == g_depth_epoch && treuse.depth == targets.depth;
   for (u32 r = 0; textures_reused && r < d3d::kTextureFetchSlots; ++r) {
@@ -6235,8 +6231,8 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
   // targets' sizes and scale, the tiles and the replay's predication.
   ViewportState viewport;
   const bool viewport_reused =
-      targets_reuse_on && chain.seq && chain.seq == g_viewport_reuse.seq + 1 && !ChainChanged(chain, 10304, 10471) &&
-      !ChainChanged(chain, 0x2940, 0x2943) && !ChainChanged(chain, d3d::kDeviceOffsetPredication,
+      targets_reuse_on && chain.seq && chain.seq == g_viewport_reuse.seq + 1 && !ChainChanged(chain, 10432, 10599) &&
+      !ChainChanged(chain, 0x29C0, 0x29C3) && !ChainChanged(chain, d3d::kDeviceOffsetPredication,
                                                           d3d::kDeviceOffsetPredication + 3) &&
       g_viewport_reuse.width == targets.width && g_viewport_reuse.height == targets.height &&
       g_viewport_reuse.guest_width == targets.guest_width && g_viewport_reuse.guest_height == targets.guest_height &&
@@ -6778,7 +6774,7 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
     static unsigned samples[2] = {};
     if (samples[0]++ < 3) {
       const auto &v = viewport.viewport;
-      const auto *bias = reinterpret_cast<const be_f32 *>(device_state + 0x29D0);
+      const auto *bias = reinterpret_cast<const be_f32 *>(device_state + 0x2A50);
       RGPU_INFO("[mgr-colour] vs {:016X} vte {:08X} mode {:08X} viewport {},{} {}x{} z {},{} bias {},{} {},{}",
                 vs->hash, u32(dev.m_ControlPacket.VteControl), u32(dev.m_ControlPacket.ModeControl),
                 v.x, v.y, v.width, v.height, v.minDepth, v.maxDepth,
@@ -7651,8 +7647,8 @@ void ClearStateLocked(const u8 *device_state, u32 flags, const ClearRect *rect,
   // D3D clamps clears to the viewport (CDevice viewport floats x, y, width, height at 12824: DA2's SetViewport
   // sub_8261AAB8 stores them).
   ClearRect r = rect ? *rect : ClearRect{0, 0, int32_t(targets.width), int32_t(targets.height)};
-  float vx = device.F32(12368), vy = device.F32(12372);
-  float vw = device.F32(12376), vh = device.F32(12380);
+  float vx = device.F32(0x3168), vy = device.F32(0x316C);
+  float vw = device.F32(0x3170), vh = device.F32(0x3174);
   // ME2 (2026-11-12, backported from the Dunwall port, RenderDoc 2513 / 2622 there: characters' shadows came and went
   // with the camera): UE3 draws up to three characters' shadows into regions of one depth target, clearing each region
   // (Clear without rects: the viewport) before drawing it. The CDevice floats read above are N&B's offset (0x3168), which

@@ -226,8 +226,8 @@ static_assert(sizeof(ControlPacket) == 48);
 // Public D3DDevice (0x2B00 bytes in N&B's XDK) followed by the CDevice-private
 // tail of the allocation Direct3D_CreateDevice makes: 0x6080 bytes in SA2's
 // (sub_8254F6A8 allocates 24704, aligned 128; N&B 0x5E00).
-// ME1-NX (2026-12-30): the engine's device setup sub_826E5960 allocates 22144 bytes, aligns to 128 and clears 22016.
-constexpr u32 kDeviceAllocSize = 0x5600;
+// ME2-NX (2026-12-31): Direct3D_CreateDevice sub_82A7FAD8 allocates 24192 bytes, aligns to 128 and clears 24064.
+constexpr u32 kDeviceAllocSize = 0x5E00;
 constexpr u32 kDeviceAlignment = 0x80;
 
 struct Device {
@@ -237,105 +237,107 @@ struct Device {
   be_u32 m_pRingLimit;                // +0x0034
   be_u32 m_pRingGuarantee;            // +0x0038
   be_u32 m_ReferenceCount;            // +0x003C
-  be_u32 m_SetRenderStateCall[100];   // +0x0040  (no Buffer2Frames in XDK 4802)
-  be_u32 m_SetSamplerStateCall[20];   // +0x01D0
-  be_u32 m_GetRenderStateCall[100];   // +0x0220
-  be_u32 m_GetSamplerStateCall[20];   // +0x03B0
-  Constants m_Constants;              // +0x0400
-  be_f32 m_ClipPlanes[6][4];          // +0x27A0
-  DestinationPacket m_DestinationPacket;  // +0x2800
-  WindowPacket m_WindowPacket;        // +0x2840
-  ValuesPacket m_ValuesPacket;        // +0x284C
-  ProgramPacket m_ProgramPacket;      // +0x28A0
-  ControlPacket m_ControlPacket;      // +0x28B4
-  u8 m_TessellatorPacket[84];         // +0x28E4
-  u8 m_MiscPacket[152];               // +0x2938
-  u8 m_PointPacket[32];               // +0x29D0
-  u8 m_MaxAnisotropy[26];             // +0x29F0
-  u8 m_ZFilter[26];                   // +0x2A0A
-  u8 pad_2A24[0x2A80 - 0x2A24];       // +0x2A24
-  u8 private_[kDeviceAllocSize - 0x2A80];  // +0x2A80  CDevice private state
+  be_u32 m_SetRenderStateCall[101];   // +0x0040
+  be_u32 m_SetSamplerStateCall[20];   // +0x01D4
+  be_u32 m_GetRenderStateCall[101];   // +0x0224
+  be_u32 m_GetSamplerStateCall[20];   // +0x03B8
+  u8 pad_0408[0x480 - 0x408];         // +0x0408
+  Constants m_Constants;              // +0x0480
+  be_f32 m_ClipPlanes[6][4];          // +0x2820
+  DestinationPacket m_DestinationPacket;  // +0x2880
+  WindowPacket m_WindowPacket;        // +0x28C0
+  ValuesPacket m_ValuesPacket;        // +0x28CC
+  ProgramPacket m_ProgramPacket;      // +0x2920
+  ControlPacket m_ControlPacket;      // +0x2934
+  u8 m_TessellatorPacket[84];         // +0x2964
+  u8 m_MiscPacket[152];               // +0x29B8
+  u8 m_PointPacket[32];               // +0x2A50
+  u8 m_MaxAnisotropy[26];             // +0x2A70
+  u8 m_ZFilter[26];                   // +0x2A8A
+  u8 pad_2AA4[0x2B00 - 0x2AA4];       // +0x2AA4
+  u8 private_[kDeviceAllocSize - 0x2B00];  // +0x2B00  CDevice private state
 };
 static_assert(sizeof(Device) == kDeviceAllocSize);
 static_assert(offsetof(Device, m_pRing) == 0x30);
 static_assert(offsetof(Device, m_ReferenceCount) == 0x3C);
 static_assert(offsetof(Device, m_SetRenderStateCall) == 0x40);
-static_assert(offsetof(Device, m_SetSamplerStateCall) == 0x1D0);
-static_assert(offsetof(Device, m_GetRenderStateCall) == 0x220);
-static_assert(offsetof(Device, m_GetSamplerStateCall) == 0x3B0);
-static_assert(offsetof(Device, m_Constants) == 0x400);
-static_assert(offsetof(Device, m_ClipPlanes) == 0x27A0);
-static_assert(offsetof(Device, m_DestinationPacket) == 0x2800);
-static_assert(offsetof(Device, m_WindowPacket) == 0x2840);
-static_assert(offsetof(Device, m_ValuesPacket) == 0x284C);
-static_assert(offsetof(Device, m_ProgramPacket) == 0x28A0);
-static_assert(offsetof(Device, m_ControlPacket) == 0x28B4);
-static_assert(offsetof(Device, m_TessellatorPacket) == 0x28E4);
-static_assert(offsetof(Device, m_MiscPacket) == 0x2938);
-static_assert(offsetof(Device, m_PointPacket) == 0x29D0);
-static_assert(offsetof(Device, m_MaxAnisotropy) == 0x29F0);
-static_assert(offsetof(Device, m_ZFilter) == 0x2A0A);
+static_assert(offsetof(Device, m_SetSamplerStateCall) == 0x1D4);
+static_assert(offsetof(Device, m_GetRenderStateCall) == 0x224);
+static_assert(offsetof(Device, m_GetSamplerStateCall) == 0x3B8);
+static_assert(offsetof(Device, m_Constants) == 0x480);
+static_assert(offsetof(Device, m_ClipPlanes) == 0x2820);
+static_assert(offsetof(Device, m_DestinationPacket) == 0x2880);
+static_assert(offsetof(Device, m_WindowPacket) == 0x28C0);
+static_assert(offsetof(Device, m_ValuesPacket) == 0x28CC);
+static_assert(offsetof(Device, m_ProgramPacket) == 0x2920);
+static_assert(offsetof(Device, m_ControlPacket) == 0x2934);
+static_assert(offsetof(Device, m_TessellatorPacket) == 0x2964);
+static_assert(offsetof(Device, m_MiscPacket) == 0x29B8);
+static_assert(offsetof(Device, m_PointPacket) == 0x2A50);
+static_assert(offsetof(Device, m_MaxAnisotropy) == 0x2A70);
+static_assert(offsetof(Device, m_ZFilter) == 0x2A8A);
 
 // CDevice-private fields Direct3D_CreateDevice initialises (byte offsets into
 // the allocation, from its decompilation at 0x8264DAC0).
 // sa2-nx: SA2's sub_8255BE40 and sub_8254F6A8 (N&B 10888, 10892, 23980).
-constexpr u32 kDeviceOffsetCreationThreadId = 10760;  // GetCurrentThreadId()
-constexpr u32 kDeviceOffsetIsTitleProcess = 10764;    // KeGetCurrentProcessType() == 2
-constexpr u32 kDeviceOffsetBehaviorFlags = 21912;     // Direct3D_CreateDevice arg 4
+constexpr u32 kDeviceOffsetCreationThreadId = 10888;  // GetCurrentThreadId()
+constexpr u32 kDeviceOffsetIsTitleProcess = 10892;    // KeGetCurrentProcessType() == 2
+constexpr u32 kDeviceOffsetBehaviorFlags = 23980;     // Direct3D_CreateDevice arg 4
 
-// ME1-NX (2026-12-30): every device offset here and in d3d_native.h, hooks/ and render/ is Mass Effect's (XDK 4802):
-// DA2's fields in DA2's order, moved by the steps in tools/me2nx_d3d_map.py. The public part is 128 bytes earlier than in
-// the later XDKs. Older comments keep the older games' numbers.
+// ME2-NX (2026-12-31): every device offset here and in d3d_native.h, hooks/ and render/ is Mass Effect 2's (XDK 7978),
+// which has Dragon Age: Origins' layout (XDK 8276) at every field read (tools/me2nx_d3d_map.py). ME1-NX's were moved
+// (XDK 4802). Older comments keep the older games' numbers.
 
 // Bound objects the Set* calls store in the CDevice-private area (guest VAs).
 // sa2-nx: SA2's "is the resource bound" test (sub_82549250) reads every one of
 // these but the strides (sub_82564F78, BeginVertices). N&B's in brackets.
-// ME1-NX (2026-12-30): the declaration D3DDevice_SetFVF (sub_82219BC0) makes from a vertex format, inside the device: a
-// D3DVertexDeclaration (its elements at +52, up to the vertex format's own word at 12152).
-constexpr u32 kDeviceOffsetFvfDeclaration = 11912;
-constexpr u32 kDeviceOffsetFvf = 12152;
-constexpr u32 kDeviceOffsetVertexDeclaration = 11540;  // SetVertexDeclaration [0x2E2C]
-constexpr u32 kDeviceOffsetIndexBuffer = 12156;        // SetIndices [0x3094]
-constexpr u32 kDeviceOffsetRenderTargets = 12160;      // SetRenderTarget, [4] [0x3098]
-constexpr u32 kDeviceOffsetDepthStencil = 12176;       // SetDepthStencilSurface [0x30A8]
-constexpr u32 kDeviceOffsetStreamSources = 12180;      // SetStreamSource, [16] [0x30AC]
-constexpr u32 kDeviceOffsetStreamStrides = 12248;      // SetStreamSource, u8[16], stride / 4 [0x30F0]
-constexpr u32 kDeviceOffsetTextures = 12264;           // SetTexture, [kTextureFetchSlots] [0x3100]
-constexpr u32 kDeviceOffsetPixelShader = 12412;        // SetPixelShader [0x3194]
-constexpr u32 kDeviceOffsetVertexShader = 12416;       // SetVertexShader [0x3198]
+// ME1-NX (2026-12-30): the declaration D3DDevice_SetFVF makes from a vertex format, inside the device: a
+// D3DVertexDeclaration (its elements at +52, up to the vertex format's own word). ME2-NX: InitializeApiState sub_82A981A8
+// makes it at 12200 (type 5) and binds it (`stw r29,11824(r31)`).
+constexpr u32 kDeviceOffsetFvfDeclaration = 12200;
+constexpr u32 kDeviceOffsetFvf = 12440;
+constexpr u32 kDeviceOffsetVertexDeclaration = 11824;  // SetVertexDeclaration [0x2E2C]
+constexpr u32 kDeviceOffsetIndexBuffer = 12444;        // SetIndices [0x3094]
+constexpr u32 kDeviceOffsetRenderTargets = 12448;      // SetRenderTarget, [4] [0x3098]
+constexpr u32 kDeviceOffsetDepthStencil = 12464;       // SetDepthStencilSurface [0x30A8]
+constexpr u32 kDeviceOffsetStreamSources = 12468;      // SetStreamSource, [16] [0x30AC]
+constexpr u32 kDeviceOffsetStreamStrides = 12536;      // SetStreamSource, u8[16], stride / 4 [0x30F0]
+constexpr u32 kDeviceOffsetTextures = 12552;           // SetTexture, [kTextureFetchSlots] [0x3100]
+constexpr u32 kDeviceOffsetPixelShader = 12700;        // SetPixelShader [0x3194]
+constexpr u32 kDeviceOffsetVertexShader = 12704;       // SetVertexShader [0x3198]
 // In m_TessellatorPacket, which holds registers 0x2280 on: VGT_HOS_CNTL
 // (tessellation mode in bits 0-1: 0 discrete, 1 continuous, 2 adaptive) and
 // the float VGT_HOS_MAX_TESS_LEVEL / VGT_HOS_MIN_TESS_LEVEL.
-constexpr u32 kDeviceOffsetTessellationControl = 0x28F8;
-constexpr u32 kDeviceOffsetMaxTessellationLevel = 0x28FC;
-constexpr u32 kDeviceOffsetMinTessellationLevel = 0x2900;
+constexpr u32 kDeviceOffsetTessellationControl = 0x2978;
+constexpr u32 kDeviceOffsetMaxTessellationLevel = 0x297C;
+constexpr u32 kDeviceOffsetMinTessellationLevel = 0x2980;
 // Tile predication mask of the draws that follow, ~0 for none
 // (D3DDevice_SetPredication 0x8222B078 and SetCommandBufferPredication
 // 0x82658098). Bits 2i and 2i+1 run the commands in tile i's pass of
 // predicated tiling (Z and render).
 // sa2-nx: 13084 by the +376 of the fields around it (N&B 0x31A4); SA2 never
 // tiles, and the renderer reads it only while tiling (PredicatedTile).
-constexpr u32 kDeviceOffsetPredication = 12428;
+constexpr u32 kDeviceOffsetPredication = 12716;
 // D3DCommandBuffer being recorded (BeginCommandBuffer sets, End clears).
 // sa2-nx: SA2's AllocateInlineData (sub_8254D1F8) reads it (N&B 13516).
-constexpr u32 kDeviceOffsetCommandBuffer = 13140;
+constexpr u32 kDeviceOffsetCommandBuffer = 13516;
 // The leading part of the device the draw, clear and resolve paths read (up
 // to and including kDeviceOffsetPredication); a copy of it stands in for the
 // device when a recorded command buffer is replayed.
-constexpr u32 kDeviceSnapshotSize = 12432;  // sa2-nx (N&B 0x31A8)
+constexpr u32 kDeviceSnapshotSize = 12720;  // sa2-nx (N&B 0x31A8)
 static_assert(kDeviceOffsetVertexShader + 4 <= kDeviceSnapshotSize);
 static_assert(kDeviceOffsetPredication + 4 <= kDeviceSnapshotSize);
 // m_pRing the inline end of BeginVertices / BeginIndexedVertices restores.
 // sa2-nx: SA2's BeginVertices (sub_82564F78) stores it, and the game's 11
 // inline ends load it (N&B 0x3484).
-constexpr u32 kDeviceOffsetVerticesRingEnd = 13076;  // ME1's BeginIndexedVertices sub_82227C40 (`stw` at 0x82228134)
+constexpr u32 kDeviceOffsetVerticesRingEnd = 13444;  // me2-nx-deko: N&B 0x3484, CHECK
 // Swap bookkeeping (D3DDevice_Swap 0x82287590; SA2's sub_82558378, which
 // also sets the pending flag in SynchronizeToPresentationInterval sub_82557EB8).
-constexpr u32 kDeviceOffsetSwapCount = 16184;        // [0x40B0]
-constexpr u32 kDeviceOffsetFenceTag = 10780;         // current fence tag [0x2A9C]
-constexpr u32 kDeviceOffsetSwapFenceTag = 10800;     // fence tag at the last Swap [0x2AB0]
-constexpr u32 kDeviceOffsetPresentFenceTag = 14564;  // fence tag of the last presented frame [0x3A5C]
-constexpr u32 kDeviceOffsetSwapFlags = 10813;        // [0x2ABD]
+constexpr u32 kDeviceOffsetSwapCount = 16560;        // [0x40B0]
+constexpr u32 kDeviceOffsetFenceTag = 10908;         // current fence tag [0x2A9C]
+constexpr u32 kDeviceOffsetSwapFenceTag = 10928;     // fence tag at the last Swap [0x2AB0]
+constexpr u32 kDeviceOffsetPresentFenceTag = 14940;  // fence tag of the last presented frame [0x3A5C]
+constexpr u32 kDeviceOffsetSwapFlags = 10941;        // [0x2ABD]
 constexpr u8 kSwapFlagPending = 0x10;
 
 constexpr u32 kMaxStreams = 16;

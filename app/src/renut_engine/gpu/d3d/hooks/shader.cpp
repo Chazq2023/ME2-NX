@@ -533,57 +533,44 @@ void RegisterGuestDeclaration(u32 declaration_va, const GuestVertexElement *elem
 
 }  // namespace
 
-// ME1-NX (2026-12-30): Mass Effect's (XDK 2.0.4802) at its own addresses (tools/me2nx_d3d_map.py; DA2's in parentheses),
-// the same object layout: the vertex shader's container at +872 and its physical part at +32, the pixel shader's at +40
-// and +24. The shader flush sub_8222F1C8 reads the declaration (+11540) and the strides from the device at every draw, as
-// DrawStateLocked does; with no declaration set it takes the shader's fetches as D3DVertexShader_Bind left them (below).
-REX_EXTERN(__imp__sub_822198F8);  // (82620F98)
-REX_EXTERN(__imp__sub_82219628);  // (8261F380 is the part of it that fills the object)
-REX_EXTERN(__imp__sub_826EAD80);  // the engine's (sub_826EAC20 is its vertex shader one, which calls 822198F8)
-REX_EXTERN(__imp__sub_8222F850);  // D3DVertexShader_Bind
-REX_EXTERN(__imp__sub_82219C08);  // (8261F7F0 is the part of it that fills the object)
+// ME2-NX (2026-12-31): Mass Effect 2's (XDK 2.0.7978) at its own addresses (tools/me2nx_d3d_map.py; ME1's in
+// parentheses), the same object layout: the vertex shader's container at +872 and its physical part at +32, the pixel
+// shader's at +40 and +24. As in Mass Effect the engine makes the D3D objects of its packages' shaders itself (vertex
+// sub_827D14D0, pixel sub_827D1630), but here through the two XG functions, which D3D's own Create functions call too: the
+// hooks on those see every shader. The draws read the declaration (+11824) and the strides from the device; with no
+// declaration set they take the shader's fetches as D3DVertexShader_Bind left them (below).
+REX_EXTERN(__imp__sub_82A83158);  // XGRegisterVertexShader (822198F8)
+REX_EXTERN(__imp__sub_82A82E70);  // XGRegisterPixelShader (inside 82219628 and the engine's 826EAD80)
+REX_EXTERN(__imp__sub_82A97C38);  // D3DVertexShader_Bind (8222F850)
+REX_EXTERN(__imp__sub_82A83510);  // the vertex declaration's object is filled (inside 82219C08)
 
 // void XGRegisterVertexShader(D3DVertexShader*, void *pPhysicalPart): type 6, the physical part at +32, the container at
 // +872 (its callers copy it there first).
-BANJO_RENUT_HOOK_RAW(sub_822198F8) {
+BANJO_RENUT_HOOK_RAW(sub_82A83158) {
   const u32 shader = ctx.r3.u32, physical = ctx.r4.u32;
-  __imp__sub_822198F8(ctx, base);
+  __imp__sub_82A83158(ctx, base);
   RegisterGuestShader(shader, physical, false);
 }
 
-// D3DPixelShader *D3DDevice_CreatePixelShader(const DWORD *pFunction): allocates the object and the physical part,
-// copies both and returns the object (0: no memory).
-BANJO_RENUT_HOOK_RAW(sub_82219628) {
-  __imp__sub_82219628(ctx, base);
-  const u32 shader = ctx.r3.u32;
-  if (const auto *physical = shader ? GuestPtr<const be_u32>(shader + 24) : nullptr)
-    RegisterGuestShader(shader, u32(*physical), true);
+// void XGRegisterPixelShader(D3DPixelShader*, void *pPhysicalPart): type 7, the physical part at +24, the container at +40.
+BANJO_RENUT_HOOK_RAW(sub_82A82E70) {
+  const u32 shader = ctx.r3.u32, physical = ctx.r4.u32;
+  __imp__sub_82A82E70(ctx, base);
+  RegisterGuestShader(shader, physical, true);
 }
 
-// The engine's resource for a pixel shader of its packages (this, const DWORD *pFunction) -> this: it makes the D3D object
-// itself, of the same layout, in its own memory (the object at +8 of the resource), without Direct3D. Run 4 (2026-12-30):
-// all 29,908 of them were unknown here, so the scene, its lights and the final pass drew without a pixel shader: black 3D,
-// and a title screen of old frames.
-BANJO_RENUT_HOOK_RAW(sub_826EAD80) {
-  __imp__sub_826EAD80(ctx, base);
-  const auto *object = GuestPtr<const be_u32>(ctx.r3.u32 + 8);
-  const u32 shader = object ? u32(*object) : 0;
-  if (const auto *physical = shader ? GuestPtr<const be_u32>(shader + 24) : nullptr)
-    RegisterGuestShader(shader, u32(*physical), true);
-}
-
-// void D3DVertexShader_Bind(D3DVertexShader*, DWORD Flags, D3DVertexDeclaration*, const DWORD *pStreamStrides,
-//     D3DPixelShader*) [0x82656A68]: writes the declaration and the strides into the shader's vertex fetches. The engine
-// makes a copy of the vertex shader for each of its bound shader states (sub_826EB170: vertex declaration, strides, both
-// shaders), binds it here and then draws with no declaration set (sub_826E6228), so the draws take what is kept here
-// (DrawStateLocked). Run 4: these draws had no vertex inputs.
-BANJO_RENUT_HOOK_RAW(sub_8222F850) {
-  const u32 shader_va = ctx.r3.u32, declaration_va = ctx.r5.u32;
+// void D3DVertexShader_Bind(D3DVertexShader*, D3DVertexDeclaration*, const DWORD *pStreamStrides, D3DPixelShader*)
+//     [sub_82A97C38; ME1 sub_8222F850 has Flags second]: writes the declaration and the strides into the shader's vertex
+// fetches. The engine makes a copy of the vertex shader for each of its bound shader states (sub_827D1950: vertex
+// declaration, strides, both shaders), binds it here and then draws with no declaration set, so the draws take what is
+// kept here (DrawStateLocked). ME1's run 4: these draws had no vertex inputs.
+BANJO_RENUT_HOOK_RAW(sub_82A97C38) {
+  const u32 shader_va = ctx.r3.u32, declaration_va = ctx.r4.u32;
   std::array<u32, 16> strides{};
-  if (const auto *guest_strides = GuestPtr<const be_u32>(ctx.r6.u32))
+  if (const auto *guest_strides = GuestPtr<const be_u32>(ctx.r5.u32))
     for (u32 i = 0; i < u32(strides.size()); ++i)
       strides[i] = guest_strides[i];  // the engine passes 16
-  __imp__sub_8222F850(ctx, base);
+  __imp__sub_82A97C38(ctx, base);
   render_thread::Queue([shader_va, declaration_va, strides] {
     ShaderRecord *shader = FindShaderLocked(shader_va, RecordKind::VertexShader);
     const VertexDeclarationRecord *declaration = FindGuestDeclarationLocked(declaration_va);
@@ -609,12 +596,11 @@ BANJO_RENUT_HOOK_RAW(sub_8222F850) {
   });
 }
 
-// D3DVertexDeclaration *D3DDevice_CreateVertexDeclaration(const D3DVERTEXELEMENT9 *pElements): counts the elements (to
-// Stream 0xFF) and copies them to +52 of the object it returns (0: no memory).
-BANJO_RENUT_HOOK_RAW(sub_82219C08) {
-  const u32 elements_va = ctx.r3.u32;
-  __imp__sub_82219C08(ctx, base);
-  const u32 declaration = ctx.r3.u32;
+// void VertexDeclaration_Init(const D3DVERTEXELEMENT9 *pElements, D3DVertexDeclaration*): counts the elements (to Stream
+// 0xFF) and copies them to +52 of the object. CreateVertexDeclaration is inlined in the engine (sub_827D51D0).
+BANJO_RENUT_HOOK_RAW(sub_82A83510) {
+  const u32 elements_va = ctx.r3.u32, declaration = ctx.r4.u32;
+  __imp__sub_82A83510(ctx, base);
   if (const auto *elements = declaration ? GuestPtr<const GuestVertexElement>(elements_va) : nullptr)
     RegisterGuestDeclaration(declaration, elements);
 }

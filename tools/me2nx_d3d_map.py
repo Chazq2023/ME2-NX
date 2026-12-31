@@ -1,5 +1,6 @@
-"""Mass Effect's Direct3D map for Renut: where its (XDK 2.0.4802, default.xex 0.0.0.21) Direct3D functions and state
-tables are, each pinned by instructions read in Mass Effect's own code. From DAO2-NX's map (Dragon Age II, XDK 11775).
+"""Mass Effect 2's Direct3D map for Renut: where its (XDK 2.0.7978, linked with link-time code generation; default.xex
+0.0.0.1) Direct3D functions and state tables are, each pinned by instructions read in Mass Effect 2's own code. From
+ME1-NX's tool; most patterns are DAO-NX's.
 
   python3 tools/me2nx_d3d_map.py                  # checks every entry against the generated listings and the image
   python3 tools/me2nx_d3d_map.py --states         # also prints the render / sampler state tables
@@ -7,20 +8,13 @@ tables are, each pinned by instructions read in Mass Effect's own code. From DAO
 
 Needs out/default_image.bin (the image tools/mac/codegen.sh dumps) and app/generated/.
 
-The device (22144 bytes, DA2's 24320) has DA2's fields in DA2's order. Each offset moves by the step of its range:
-  DA2's offset  < 0x1D4  0x1D4..  0x3B8..  0x480..  11344..  13408  13440..  13700..  15216..  21748..  23600  24200
-  Mass Effect    0        -4       -8       -128     -456     -464   -576     -588     -592     -596     21320  21912
-  except the vertex declaration, 11992 -> 11540. There are 100 render states (no Buffer2Frames). The constants start at
-  0x400, the packets at 0x2800. VdGlobalDevice's import slot is 0x820008B4.
-What differs from DA2's Direct3D for the hooks:
-  - Direct3D_CreateDevice(device, presentation parameters) returns a BOOL; the engine's device setup sub_826E5960
-    allocates and clears the device itself. There are no PM4 snippets and no counter markers.
-  - No D3DDevice_IsFencePending: the engine compares its fences with the device's completion word (+10768) and
-    submitted fence (+10780) in its own code. The hooks keep both current.
-  - XGRegisterPixelShader is part of CreatePixelShader, and the vertex declaration's initialisation is part of
-    CreateVertexDeclaration: both return the object. The vertex shaders have no separate bind function: the shader flush
-    sub_8222F1C8 reads the declaration and the strides from the device at every draw.
-  - D3DDevice_Resolve takes DAO's eleven arguments and has no wrapper in front of it.
+The device (24192 bytes) has the fields of Dragon Age: Origins' device (XDK 8276, 24064 bytes) at DAO's offsets.
+VdGlobalDevice's import slot is 0x82000800.
+What differs from DAO's Direct3D for the hooks: the link-time code generation leaves out what every caller passes alike.
+  - Direct3D_CreateDevice(presentation parameters) makes the one device and stores it in the engine's own global.
+  - D3DDevice_ClearF has no stencil, D3DDevice_Resolve no level (its slice, colour, Z and stencil move up),
+    D3DDevice_DrawIndexedVertices no base vertex index, D3DDevice_BeginTiling no colour and stencil.
+  - D3DDevice_EndTiling does not resolve: the engine resolves each tile itself.
 
 Every pattern is a regular expression matched against whole instructions of the listing (tools/me2nx_listing_index.py);
 "{Name}" stands for the address of an entry already in the map ("bl {KickOff}"), "!pattern" must match no instruction,
@@ -38,101 +32,89 @@ import me2nx_listing_index  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BASE = 0x82000000
-# Direct3D, and its predicated tiling (linked apart from the rest).
-D3D_BLOCKS = ((0x82217000, 0x8223C000), (0x82758000, 0x82759000))
+D3D_BLOCKS = ((0x82A7E000, 0x82AA2000),)
 
 
 def in_d3d(address):
     return any(lo <= address < hi for lo, hi in D3D_BLOCKS)
 
 
-RENDER_STATE_TABLE, RENDER_STATES = 0x82E63B98, 100
-SAMPLER_STATE_TABLE, SAMPLER_STATES = 0x82E64048, 20
-# The getters of render states 70-75 return 0: the linker folded them with the game's own functions that do.
-FOLDED_GETTERS = {0x824B25C8: ['li r3,0', 'blr']}
+RENDER_STATE_TABLE, RENDER_STATES = 0x83364A80, 101
+SAMPLER_STATE_TABLE, SAMPLER_STATES = 0x83364F70, 20
+FOLDED_GETTERS = {}  # getters the linker folded with functions of the game (none here)
 
 # (address, name, patterns). Order matters: a pattern may name an entry above it.
 MAP = [
-    # BOOL (device, presentation parameters): the callback list head +7636, the side buffer +16352, the frequency +21208.
-    (0x82234D98, 'Direct3D_CreateDevice', [r'stw r\d+,7636\(r\d+\)', r'stw r\d+,16352\(r\d+\)',
-                                            r'stfs f\d+,21208\(r\d+\)']),
-    (0x8222C680, 'KickOff', [r'lwz r\d+,7636\(r\d+\)', r'addi r\d+,r\d+,13000', r'lwz r\d+,12944\(r\d+\)']),
-    (0x8222C418, 'KickOffSegment', [r'lwz r\d+,13164\(r\d+\)', r'stw r\d+,13008\(r\d+\)']),
-    (0x8222BD48, 'NewSegment', [r'addi r\d+,r\d+,4800', r'lwz r\d+,14564\(r\d+\)']),
-    (0x8222B6D0, 'BeginRingBig', [r'rlwinm r30,r29,2,0,29', r'bl {KickOff}', r'bl {NewSegment}', r'#max 30']),
-    (0x8222B9A8, 'RingBufferDeviceAllocate', [r'stw r\d+,14544\(r\d+\)', r'lwz r\d+,12948\(r\d+\)']),
-    (0x8222CAC8, 'SetRingBufferParameters', [r'li r\d+,3330', r'sth r\d+,10798\(r\d+\)']),
-    (0x82234000, 'D3DDevice_Swap', [r'lis r\d+,2048', r'addi r\d+,r\d+,13264', r'lwz r\d+,7656\(r\d+\)']),
-    (0x8222C768, 'BlockOnFence', [r'lwz r\d+,12944\(r\d+\)', r'lwz r\d+,256\(r\d+\)', r'lwz r\d+,10780\(r\d+\)']),
-    (0x8222FA98, 'CBlocker_Check', [r'lwz r\d+,10868\(r\d+\)', r'lwz r\d+,10760\(r\d+\)']),
-    (0x82233AD8, 'SynchronizeToPresentationInterval', [r'li r\d+,1401', r'addi r\d+,r\d+,14656',
-                                                        r'lwz r\d+,13220\(r\d+\)']),
-    (0x8222C840, 'RingCallback', [r'li r\d+,1118', r'ori r\d+,r\d+,21505']),
-    (0x82227760, 'D3DDevice_BeginVertices', [r'stw r\d+,13088\(r\d+\)', r'rlwinm r\d+,r\d+,0,26,23']),
-    (0x82227C40, 'D3DDevice_BeginIndexedVertices', [r'stw r\d+,13092\(r\d+\)', r'stw r\d+,13084\(r\d+\)']),
-    (0x8221F560, 'WindowScissor', [r'rlwinm r\d+,r\d+,16,1,15', r'addi r\d+,r\d+,12716']),
-    # (shader, physical part): type 6, the physical part at +32, the container at +872.
-    (0x822198F8, 'XGRegisterVertexShader', [r'li r\d+,872', r'addi r\d+,r\d+,896', r'stw r30,32\(r31\)', r'li r10,6']),
-    # (function) -> the shader: type 7 (0x100007), the container at +40, the physical part at +24.
-    (0x82219628, 'D3DDevice_CreatePixelShader', [r'lwz r\d+,-2708\(r\d+\)', r'stw r29,24\(r31\)', r'ori r9,r9,7']),
-    # (elements) -> the declaration: type 5 (0x100005), the count +24, the highest stream +28, the elements at +52.
-    (0x82219C08, 'D3DDevice_CreateVertexDeclaration', [r'lis r\d+,16', r'li r\d+,56', r'stw r29,24\(r31\)',
-                                                        r'stw r27,28\(r31\)']),
-    (0x82238C20, 'DeferredWorkQueue', [r'stw r\d+,10928\(r\d+\)', r'stw r\d+,10876\(r\d+\)']),
-    (0x82231290, 'XenonGpu_Initialize', [r'stw r\d+,10476\(r\d+\)', r'stw r\d+,10300\(r\d+\)']),
-    (0x8222BBB0, 'AllocateInlineData', [r'lwz r\d+,14556\(r\d+\)', r'lwz r\d+,14560\(r\d+\)',
-                                        r'bl {RingBufferDeviceAllocate}']),
-    (0x82228178, 'D3DDevice_DrawVertices', [r'addi r\d+,r\d+,1792', r'rlwinm r\d+,r\d+,0,26,23', r'bl {KickOff}',
-                                            r'!lwz r\d+,12156\(r\d+\)', r'!stw r\d+,13088\(r\d+\)']),
-    (0x82228568, 'D3DDevice_DrawIndexedVertices', [r'addi r\d+,r\d+,1792', r'lwz r\d+,12156\(r\d+\)', r'bl {KickOff}',
-                                                   r'rlwinm r\d+,r\d+,1,0,1']),
-    (0x82225B80, 'D3DDevice_ClearF', [r'lwz r\d+,12900\(r\d+\)', r'lwz r\d+,12904\(r\d+\)', r'#max 100']),
-    # (device, flags, rect, texture, point, level, slice, colour, Z, stencil, parameters).
-    (0x822261D0, 'D3DDevice_Resolve', [r'stw r\d+,10676\(r\d+\)', r'stw r\d+,10672\(r\d+\)',
-                                       r'stw r\d+,10692\(r\d+\)']),
-    (0x82227010, 'D3DResource_Destroy', [r'addi r\d+,r\d+,28776', r'addi r\d+,r\d+,11568', r'bl {BlockOnFence}']),
-    (0x82234720, 'InitializeApiState', [r'stw r\d+,10808\(r\d+\)', r'stw r\d+,11916\(r\d+\)']),
-    (0x82218B98, 'ShaderGprBuffers', [r'stw r\d+,13404\(r\d+\)', r'stw r\d+,13408\(r\d+\)', r'#max 100']),
-    (0x822349A0, 'InitializePresentationParameters', [r'addi r\d+,r\d+,13168', r'li r\d+,124',
-                                                      r'stw r\d+,13232\(r\d+\)']),
-    (0x8221F3A0, 'DefaultViewport', [r'ori r\d+,r\d+,25344', r'bl {WindowScissor}', r'#max 80']),
-    # The draws' shader flush: the declaration +11540, the shaders +12412 / +12416.
-    (0x8222F1C8, 'ShaderFlush', [r'lwz r\d+,904\(r\d+\)', r'stw r\d+,12420\(r\d+\)', r'lwz r\d+,11540\(r\d+\)']),
-    # (shader, flags, declaration, strides, pixel shader): patches each vertex fetch, then marks the container bound (64).
-    (0x8222F850, 'D3DVertexShader_Bind', [r'addi r\d+,r\d+,416', r'ori r\d+,r\d+,64', r'stw r\d+,872\(r\d+\)',
-                                          r'li r5,16']),
-    # IDirect3DQuery9: GetData sums the GPU's ZPASS counts once the fence has passed; Issue writes D3D's -275 there.
-    (0x82229158, 'D3DQuery_GetData', [r'rlwinm\. r\d+,r\d+,13,8,18', r'bl {KickOff}']),
-    (0x82228F58, 'D3DQuery_Issue', [r'li r\d+,-275', r'stw r\d+,144\(r\d+\)', r'bl {KickOff}']),
-    # The end of the tiled ring (chains the tiles' segments, submits them) and EndTiling's callback, which hands the tiles
-    # to the deferred-work thread (its queue: +11232 + 56 * processor).
-    (0x822389E0, 'EndTiledRing', [r'addi r\d+,r\d+,-30696', r'stw r30,12944\(r31\)', r'lwz r\d+,21156\(r\d+\)']),
-    (0x82238818, 'TilingReplayCallback', [r'stw r3,10904\(r11\)', r'addi r3,r11,11232', r'#max 12']),
-    # (device, flags, count, rects, colour, Z, stencil) and (device, ...): the engine resolves each tile itself.
-    (0x827585F0, 'D3DDevice_BeginTiling', [r'stw r5,12468\(r31\)', r'stw r28,12900\(r31\)', r'bl {D3DDevice_ClearF}']),
-    (0x82758B88, 'D3DDevice_EndTiling', [r'bl {RingCallback}', r'bl {KickOff}', r'bl {EndTiledRing}',
-                                         r'lwz r\d+,12468\(r31\)']),
-    # (block, attributes): Direct3D's physical free, what D3DResource_Destroy calls.
-    (0x82217390, 'D3D_PhysicalFree', [r'lis r\d+,-22654', r'rlwinm r\d+,r\d+,3,0,28', r'#max 60']),
+    (0x82A7FAD8, 'Direct3D_CreateDevice', [r'stw r\d+,10888\(r\d+\)', r'std r\d+,10880\(r\d+\)']),
+    (0x82A90A68, 'KickOff', [r'lwz r11,13232\(r31\)', r'lwz r3,48\(r31\)']),
+    (0x82A90810, 'KickOffSegment', [r'lwz r30,14928\(r3\)', r'lwz r\d+,13540\(r\d+\)']),
+    (0x82A90020, 'NewSegment', [r'lwz r\d+,13516\(r\d+\)', r'lwz r\d+,23980\(r\d+\)', r'lwz r\d+,14940\(r\d+\)']),
+    (0x82A8F8A8, 'BeginRingBig', ['rlwinm r30,r4,2,0,29', 'bl {KickOff}', 'bl {NewSegment}']),
+    (0x82A8FC50, 'RingBufferDeviceAllocate', [r'lwz r11,0\(r5\)', r'stw r11,0\(r29\)']),
+    (0x82A91028, 'SetRingBufferParameters', [r'lwz r11,14904\(r31\)', r'stw r\d+,14836\(r\d+\)']),
+    (0x82A950F8, 'D3DDevice_Swap', [r'stw r\d+,16560\(r\d+\)', r'stw r\d+,10928\(r\d+\)']),
+    (0x82A90B68, 'BlockOnFence', [r'lwz r11,10896\(r3\)', r'lwz r10,10908\(r3\)', r'lwz r11,13232\(r3\)']),
+    (0x82A7F888, 'CBlocker_Check', [r'lwz r11,10896\(r29\)', 'cmplwi cr6,r11,5000']),
+    (0x82A94BC0, 'SynchronizeToPresentationInterval', ['ori r11,r11,16', r'stb r11,10941\(r31\)',
+                                                       r'lwz r11,13596\(r31\)']),
+    (0x82A90C60, 'RingCallback', [r'ori r\d+,r\d+,21504']),
+    (0x82A8E498, 'D3DDevice_BeginVertices', ['mullw r9,r5,r6', r'stb r10,12536\(r3\)']),
+    (0x82A8E978, 'D3DDevice_BeginIndexedVertices', ['mullw r11,r6,r9', r'stb r10,12536\(r31\)',
+                                                    r'stw r11,13444\(r31\)']),
+    (0x82A8B168, 'WindowScissor', ['mr r25,r4', 'mr r22,r7', r'lwz r11,12448\(r31\)']),
+    (0x82A83158, 'XGRegisterVertexShader', ['li r5,872', r'stw r30,32\(r31\)', r'lwz r11,872\(r31\)']),
+    (0x82A82E70, 'XGRegisterPixelShader', ['li r10,7', r'stw r4,24\(r3\)']),
+    (0x82A83510, 'VertexDeclaration_Init', ['cmplwi cr6,r11,255', 'mulli r11,r30,12']),
+    (0x82A7F960, 'HardwarePM4Snippets', [r'stw r3,23988\(r31\)', r'stw r3,23996\(r31\)']),
+    (0x82A9AC50, 'DeferredWorkQueue', [r'stw r3,11808\(r30\)', r'stw r\d+,11016\(r\d+\)']),
+    (0x82A82980, 'ShaderGprBuffers', [r'stw r\d+,13780\(r\d+\)', '#max 100', r'stw r\d+,13780\(r\d+\)']),
+    (0x82A9AFA0, 'XenonGpu_Initialize', [r'std r9,11832\(r3\)', r'stw r8,10428\(r31\)']),
+    (0x82A8FE80, 'AllocateInlineData', [r'lwz r\d+,13516\(r\d+\)', 'bl {RingBufferDeviceAllocate}',
+                                        r'!lwz r\d+,14940\(r\d+\)']),
+    (0x82A90F98, 'IsFencePending', [r'lwz r11,10908\(r31\)', 'bl {KickOff}', r'lwz r\d+,10896\(r\d+\)',
+                                    r'lwz r\d+,2052\(r\d+\)']),
+    (0x82A8EE90, 'D3DDevice_DrawVertices', ['addi r6,r3,1920', 'bl {KickOff}', r'!lwz r\d+,12444\(r\d+\)']),
+    (0x82A8F280, 'D3DDevice_DrawIndexedVertices', ['addi r6,r3,1920', r'lwz r\d+,12444\(r31\)', 'bl {KickOff}']),
+    (0x82A929F0, 'D3DDevice_ClearF', [r'lwz r\d+,12448\(r3\)', r'lwz r\d+,12464\(r3\)', r'lwz r\d+,13192\(r\d+\)',
+                                      r'lwz r\d+,13188\(r\d+\)', r'stwu r1,-112\(r1\)']),
+    (0x82A930B8, 'D3DDevice_Resolve', [',8984$', r'stw r\d+,10776\(r\d+\)']),
+    (0x82A7E660, 'D3DResource_Destroy', ['clrlwi r10,r11,28', 'bl {BlockOnFence}']),
+    (0x82A98488, 'InitializePresentationParameters', [r'stw r\d+,14824\(r\d+\)', r'stw r\d+,14832\(r\d+\)',
+                                                      r'stwu r\d+,-1760\(r\d+\)']),
+    (0x82A981A8, 'InitializeApiState', [r'stw r\d+,12716\(r\d+\)', r'stw r\d+,12224\(r\d+\)']),
+    (0x82A8AFB0, 'DefaultViewport', ['bl {WindowScissor}', 'bl {KickOff}', '#max 80']),
+    (0x82A988E0, 'InitializeHardwareDevice', ['bl {SetRingBufferParameters}', 'bl {HardwarePM4Snippets}',
+                                              'bl {ShaderGprBuffers}', 'bl {InitializeApiState}',
+                                              'bl {DefaultViewport}']),
+    (0x82A97C38, 'D3DVertexShader_Bind', [r'lwz r\d+,28\(r4\)', r'stw r\d+,872\(r\d+\)']),
+    (0x82A805A0, 'D3DQuery_GetData', ['cmpwi cr6,r11,9', 'cmpwi cr6,r11,10', 'cmpwi cr6,r10,-275',
+                                      r'lbz r\d+,10941\(r3\)', 'bl {KickOff}']),
+    (0x82A80318, 'D3DQuery_Issue', [r'li r\d+,-275', 'bl {KickOff}']),
+    (0x82A9AA48, 'EndTiledRing', [r'lwz r\d+,13412\(r\d+\)', r'lwz r\d+,13416\(r\d+\)']),
+    (0x82A9A7C0, 'TilingReplayCallback', [r'stw r\d+,11384\(r\d+\)', r'lwz r\d+,11384\(r\d+\)']),
+    (0x82A94258, 'D3DDevice_BeginTiling', [r'stw r5,12756\(r3\)', r'stw r6,13188\(r31\)']),
+    (0x82A945B0, 'D3DDevice_EndTiling', [r',12756\(', 'bl {KickOff}', r'lwz r\d+,13348\(r\d+\)']),
+    (0x82A90F18, 'BlockUntilIdle', ['bl {BlockOnFence}', r'lwz r11,11012\(r31\)']),
 ]
 
 # The functions the Renut hooks replace or call: (map entry, guard name). The guard is an
 # FNV-1a hash of the function's first bytes (at most 64) in the loaded image, checked once by the CreateDevice hook.
 HOOKED = [(name, name) for name in (
-    'Direct3D_CreateDevice', 'KickOff', 'KickOffSegment', 'NewSegment', 'BeginRingBig', 'RingBufferDeviceAllocate',
-    'AllocateInlineData', 'SetRingBufferParameters', 'D3DDevice_Swap', 'BlockOnFence', 'CBlocker_Check',
-    'SynchronizeToPresentationInterval', 'RingCallback', 'D3DDevice_DrawVertices', 'D3DDevice_DrawIndexedVertices',
-    'D3DDevice_BeginVertices', 'D3DDevice_BeginIndexedVertices', 'WindowScissor', 'D3DDevice_ClearF',
-    'D3DDevice_Resolve', 'XGRegisterVertexShader', 'D3DVertexShader_Bind', 'D3DDevice_CreatePixelShader', 'D3DDevice_CreateVertexDeclaration',
-    'D3DResource_Destroy', 'D3DDevice_BeginTiling', 'D3DDevice_EndTiling', 'EndTiledRing', 'TilingReplayCallback',
-    'D3DQuery_GetData', 'D3DQuery_Issue', 'D3D_PhysicalFree',
-    # Called by the CreateDevice hook (the steps that only build device state).
-    'DeferredWorkQueue', 'ShaderGprBuffers', 'XenonGpu_Initialize', 'InitializePresentationParameters',
-    'InitializeApiState', 'DefaultViewport')]
+    'Direct3D_CreateDevice', 'KickOff', 'KickOffSegment', 'NewSegment', 'BeginRingBig',
+    'RingBufferDeviceAllocate', 'SetRingBufferParameters', 'D3DDevice_Swap', 'BlockOnFence', 'CBlocker_Check',
+    'SynchronizeToPresentationInterval', 'RingCallback', 'D3DDevice_BeginVertices',
+    'D3DDevice_BeginIndexedVertices', 'WindowScissor', 'XGRegisterVertexShader', 'XGRegisterPixelShader',
+    'VertexDeclaration_Init', 'AllocateInlineData', 'IsFencePending', 'D3DDevice_DrawVertices',
+    'D3DDevice_DrawIndexedVertices', 'D3DDevice_ClearF', 'D3DDevice_Resolve', 'D3DResource_Destroy',
+    'D3DVertexShader_Bind', 'D3DQuery_GetData', 'D3DQuery_Issue', 'EndTiledRing', 'TilingReplayCallback',
+    'D3DDevice_BeginTiling', 'D3DDevice_EndTiling',
+    # Called by the CreateDevice hook (the steps that only build device state), and the function it stands in for.
+    'HardwarePM4Snippets', 'DeferredWorkQueue', 'ShaderGprBuffers', 'XenonGpu_Initialize',
+    'InitializePresentationParameters', 'InitializeApiState', 'DefaultViewport', 'InitializeHardwareDevice')]
 # Outside the Direct3D block: the engine's device setup (Direct3D_CreateDevice's one caller), the game's allocator
-# (size, attributes), the engine's occlusion result read, GetData's one caller, and its pixel shader resource, which makes
-# the D3D object itself.
-EXTRA_GUARDS = [(0x826E5960, 'EngineDeviceSetup'), (0x826EAD80, 'EnginePixelShaderResource'), (0x82811660, 'GameXMemAlloc'), (0x826E7C98, 'OcclusionResultRead')]
+# (size, attributes) and its free (block, attributes), and the engine's occlusion result read, GetData's one caller.
+EXTRA_GUARDS = [(0x827CEFB8, 'EngineDeviceSetup'), (0x82C3B108, 'GameXMemAlloc'), (0x82C3B1A0, 'GameXMemFree'),
+                (0x827CEEA0, 'OcclusionResultRead')]
 HEADER = os.path.join(ROOT, 'app', 'src', 'renut_engine', 'gpu', 'd3d', 'me2nx_hook_map.h')
 
 
@@ -208,8 +190,8 @@ def write_header(funcs):
     image = open(os.path.join(ROOT, 'out', 'default_image.bin'), 'rb').read()
     where = {name: addr for addr, name, _ in MAP}
     rows = [(where[entry], guard) for entry, guard in HOOKED] + EXTRA_GUARDS
-    lines = ['// Generated by tools/me2nx_d3d_map.py --write-header from Mass Effect\'s loaded image (default.xex 0.0.0.21, XDK',
-             '// 2.0.4802): an FNV-1a hash of the first bytes (at most 64) of each function',
+    lines = ['// Generated by tools/me2nx_d3d_map.py --write-header from Mass Effect 2\'s loaded image (default.xex 0.0.0.1, XDK',
+             '// 2.0.7978): an FNV-1a hash of the first bytes (at most 64) of each function',
              '// the Renut hooks replace or call, checked once by the Direct3D_CreateDevice hook (hooks/device.cpp).',
              '#pragma once', '#include <cstdint>', 'namespace renut::gpu::me2nx {',
              'struct GuestCodeGuard { uint32_t address, bytes, fnv32; const char* name; };',
