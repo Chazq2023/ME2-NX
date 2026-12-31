@@ -12,35 +12,32 @@
 
 #include <array>
 #include <cstdint>
-#include <string_view>
 #include <vector>
 
 namespace me2nx {
 
-// Which actors may go without a pose at all.
-//   kOrdinary: characters and vehicles (Pawn), placed objects, doors and what else can be used (BioArtPlaceable).
-//   kStage: a BioStage, the frame of a conversation. Its cameras are bones of its skeleton, and every camera of a
-//     conversation is read from them (sub_82736CF8), so it needs its pose while the picture is taken from near it. The
-//     cameras of the levels' 435 stages are 34 m from it at most, before an animation moves them.
-//   kNever: everything else. The cameras of a cutscene hang on the bones of a skeleton nobody ever sees (423 of the levels'
-//     CameraActors are attached to a bone of a SkeletalMeshActor, none to one of the above), and with its pose every
-//     second frame the whole picture moves every second frame: run 27, the opening on the Normandy.
+// Which actors may go without a pose at all: characters and vehicles (Pawn), the people levels place without a mind of their
+// own (SkeletalMeshActorMAT, with SFXSkeletalMeshActorMAT: the crowds) and placed objects (BioArtPlaceable: doors, crates,
+// machines). Not a plain SkeletalMeshActor or anything unknown: the cameras of a cutscene hang on the bones of one nobody
+// ever sees, and with its pose every second frame the whole picture moves every second frame (ME1-NX's run 27, the opening
+// on the Normandy). Counted in the 3,202 packages of Mass Effect 2 and its DLC (2026-12-31): of 1,225 cameras 208 are attached
+// to a SkeletalMeshActor (192 to a bone), 4 to an InterpActor, none to any of the three; and what level scripts attach to them
+// (SeqAct_AttachToActor, 218 + 59 to the people) are effects and objects, no camera. A conversation's cameras are the bones of
+// its BioStage: not one of them.
 //
-// `Memory` reads the game's: u32(address) and u16(address).
-enum class Waits : uint8_t { kNever, kOrdinary, kStage };
-
+// `Memory` reads the game's: u32(address) and name(number), the text of a name.
 template <class Memory>
 class MayWait {
  public:
-  Waits operator()(const Memory& m, uint32_t actor) {
+  bool operator()(const Memory& m, uint32_t actor) {
     const uint32_t type = m.u32(actor + 52), name = m.u32(type + 44);
     for (const Known& k : known_)
       if (k.type == type && k.name == name) return k.may;
-    Waits may = Waits::kNever;
+    bool may = false;
     uint32_t depth = 0;
-    for (uint32_t c = type; c && depth < 32 && may == Waits::kNever; c = m.u32(c + 60), ++depth) {  // + 60: its parent
-      if (Is(m, c, "Pawn") || Is(m, c, "BioArtPlaceable")) may = Waits::kOrdinary;
-      if (Is(m, c, "BioStage")) may = Waits::kStage;
+    for (uint32_t c = type; c && depth < 32 && !may; c = m.u32(c + 60), ++depth) {  // + 60: its parent
+      const auto n = m.name(m.u32(c + 44));
+      may = n == "Pawn" || n == "SkeletalMeshActorMAT" || n == "BioArtPlaceable";
     }
     if (known_.size() >= 64) known_.clear();
     known_.push_back({type, name, may});
@@ -50,15 +47,8 @@ class MayWait {
  private:
   struct Known {
     uint32_t type, name;  // the name too: another class may come to the address
-    Waits may;
+    bool may;
   };
-  static bool Is(const Memory& m, uint32_t object, std::string_view text) {
-    const uint32_t names = m.u32(0x82EC2608u), entry = names ? m.u32(names + 4 * m.u32(object + 44)) : 0;
-    if (!entry) return false;
-    for (uint32_t i = 0; i < text.size(); ++i)
-      if (m.u16(entry + 16 + 2 * i) != uint16_t(text[i])) return false;
-    return m.u16(entry + 16 + 2 * uint32_t(text.size())) == 0;
-  }
   std::vector<Known> known_;
 };
 

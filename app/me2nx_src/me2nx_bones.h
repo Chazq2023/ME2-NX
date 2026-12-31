@@ -1,15 +1,16 @@
-// ME1-NX (2026-12-31): a skeleton's bones, natively: the two loops over all bones of all characters in the levels
-// (me2nx_native_bones.cpp hooks the game's functions).
+// ME1-NX (2026-12-31), for Mass Effect 2 since the same day: a skeleton's bones, natively: the two loops over all bones of
+// all characters in the levels (me2nx_native_bones.cpp hooks the game's functions).
 //
-// - Compose, USkeletalMeshComponent::ComposeSkeleton (sub_824C2318): each bone's place from its own rotation, position and
-//   size (an FBoneAtom) and its parent's place. Bones a controller moves (looking at someone, a foot on a stair) stay with
-//   the game's code, one at a time.
-// - RefToLocal (sub_826545D0): what the GPU gets, for each bone the skin uses: from where the vertex was modelled to where
+// - Compose, USkeletalMeshComponent::ComposeSkeleton's fast form (sub_8253A830, BioWare's own vector code, new in Mass
+//   Effect 2): each bone's place from its own rotation, position and size (an FBoneAtom) and its parent's place. For bones
+//   a controller moves (looking at someone, a foot on a stair) the game's code is called right after, as it does itself.
+// - RefToLocal (sub_82555668): what the GPU gets, for each bone the skin uses: from where the vertex was modelled to where
 //   the bone is.
 //
-// The same operations in the same order as the game's, so the same bits (tools/tests/native_cpu). What is saved: each
-// matrix is copied twice there, and every bone is waited for: a third of RefToLocal's samples were on the one load of a
-// bone's reference matrix (run 19). Here the bones a few places ahead are asked for early.
+// RefToLocal gives the same bits as the game's code; Compose the same numbers but for the last bit (the game multiplies by
+// the size in another order; tools/tests/native_cpu). What is saved: the game's vector instructions add across a register,
+// which takes several of the Switch's each, each matrix is copied twice, and every bone is waited for. Here the bones a few
+// places ahead are asked for early.
 #pragma once
 
 #include <cstdint>
@@ -21,15 +22,13 @@ typedef float F4 __attribute__((vector_size(16)));
 typedef uint8_t B16 __attribute__((vector_size(16)));
 
 // USkeletalMeshComponent
-constexpr uint32_t kSkeletalMesh = 640, kAnimations = 648, kParentComponent = 720, kSpaceBases = 684, kParentMap = 724,
-                   kLastRenderTime = 608, kControlIndex = 792, kNoControllers = 840, kFlags = 868;
-constexpr uint32_t kNoControllersUnseen = 0x40000000u;  // bIgnoreControllersWhenNotRendered
+constexpr uint32_t kSkeletalMesh = 496, kSpaceBases = 548, kParentComponent = 584, kParentMap = 588, kControlIndex = 660,
+                   kNoControllers = 720, kLocalAtoms = 560, kVisible = 1120;
 // USkeletalMesh: the bones (68 bytes each, the parent's number at +56), the reference matrices, the levels of detail
 constexpr uint32_t kRefSkeleton = 124, kLodModels = 160, kRefInverse = 172;
 constexpr uint32_t kBoneSize = 68, kBoneParent = 56;
 // UAnimTree: the branches composed first, and for each bone whether it is of one
-constexpr uint32_t kFirstBranches = 200, kIsFirst = 208;
-constexpr uint32_t kWorld = 0x82EAEA94u, kTimeSeconds = 740;  // me2nx_skeletons.cpp
+constexpr uint32_t kFirstBranches = 212, kIsFirst = 220;
 
 inline uint32_t Load(const uint8_t* base, uint32_t va) {
   uint32_t v;
@@ -72,7 +71,7 @@ inline Matrix Multiply(const Matrix& a, const Matrix& b) {
   return m;
 }
 
-// FBoneAtom (rotation x y z w, position, size) as a matrix [sub_822630B8].
+// FBoneAtom (rotation x y z w, position, size) as a matrix [sub_822B81F0].
 inline Matrix AtomMatrix(const uint8_t* p) {
   F4 v[2];
   std::memcpy(v, p, 32);
@@ -91,35 +90,23 @@ inline Matrix AtomMatrix(const uint8_t* p) {
 
 inline void Fetch(const uint8_t* p) { __builtin_prefetch(p, 0, 3); }
 
-// Whether Compose does what the game's code would: it treats a bone the tree's list does not reach in both rounds, which
-// for one with a controller is not the same as once.
-inline bool CanCompose(const uint8_t* base, uint32_t component, uint32_t tree) {
-  const uint32_t mesh = Load(base, component + kSkeletalMesh);
-  return mesh && !(tree && int32_t(Load(base, tree + kFirstBranches)) > 0 &&
-                   int32_t(Load(base, tree + kIsFirst + 4)) < int32_t(Load(base, mesh + kRefSkeleton + 4)));
-}
-
-// atoms: TArray<FBoneAtom>*, required: TArray<BYTE>*, the bones to do, parents first. `controlled(address)`: the game's
-// code for the one bone whose number is at that address.
+// atoms: TArray<FBoneAtom>*, required: TArray<BYTE>*, the bones to do, parents first. `controlled(bone, controller)`: the
+// game's code for a bone that has one. The caller has made sure of the game's own conditions for this form.
 template <class Controlled>
 void Compose(uint8_t* base, uint32_t component, uint32_t atoms, uint32_t required, uint32_t tree, Controlled&& controlled) {
-  const uint32_t skeleton = Load(base, Load(base, component + kSkeletalMesh) + kRefSkeleton);
-  uint32_t controls = 0;  // a bone's number to its controller's, 255: none
-  if (tree && !Load(base, component + kNoControllers) && int32_t(Load(base, component + kControlIndex + 4)) > 0) {
-    bool skip = false;
-    if (Load(base, component + kFlags) & kNoControllersUnseen) {
-      const uint32_t info = Load(base, Load(base, Load(base, Load(base, kWorld) + 84) + 60));
-      skip = !(LoadF(base, info + kTimeSeconds) - LoadF(base, component + kLastRenderTime) < 1.0f);
-    }
-    if (!skip) controls = Load(base, component + kControlIndex);
-  }
-  const uint32_t list = Load(base, required);
+  const uint32_t mesh = Load(base, component + kSkeletalMesh);
+  const uint32_t controls = int32_t(Load(base, component + kControlIndex + 4)) > 0 ? Load(base, component + kControlIndex) : 0;
   const int32_t count = int32_t(Load(base, required + 4));
-  const uint32_t first = tree ? Load(base, tree + kIsFirst) : 0;
-  const uint32_t firsts = tree ? Load(base, tree + kIsFirst + 4) : 0;
-  uint32_t atom = Load(base, atoms), space = Load(base, component + kSpaceBases);
-  for (int round = tree && int32_t(Load(base, tree + kFirstBranches)) > 0 ? 1 : 0; round >= 0; --round) {
-    for (int32_t i = 0; i < count; ++i) {
+  int32_t start = 0;
+  if (count > 0 && base[Load(base, required)] == 0) {
+    StoreMatrix(base + Load(base, component + kSpaceBases), AtomMatrix(base + Load(base, atoms)));
+    start = 1;
+  }
+  const uint32_t first = Load(base, tree + kIsFirst), firsts = Load(base, tree + kIsFirst + 4);
+  for (int round = int32_t(Load(base, tree + kFirstBranches)) > 0 ? 1 : 0; round >= 0; --round) {
+    const uint32_t list = Load(base, required), skeleton = Load(base, mesh + kRefSkeleton);
+    uint32_t atom = Load(base, atoms), space = Load(base, component + kSpaceBases), visible = Load(base, component + kVisible);
+    for (int32_t i = start; i < count; ++i) {
       const uint32_t bone = base[list + i];
       if (i + 5 < count) {
         const uint32_t next = base[list + i + 5];
@@ -127,16 +114,15 @@ void Compose(uint8_t* base, uint32_t component, uint32_t atoms, uint32_t require
         Fetch(base + skeleton + next * kBoneSize + kBoneParent);
         Fetch(base + space + next * 64);
       }
-      if (bone < firsts && base[first + bone] != round) continue;
+      if (bone <= firsts && base[first + bone] != round) continue;  // (<=: as the game has it)
+      if (!base[visible + bone]) std::memset(base + atom + bone * 32 + 28, 0, 4);  // hidden: no size
+      const uint32_t parent = Load(base, skeleton + bone * kBoneSize + kBoneParent);
+      StoreMatrix(base + space + bone * 64,
+                  Multiply(AtomMatrix(base + atom + bone * 32), LoadMatrix(base + space + parent * 64)));
       if (controls && base[controls + bone] != 255) {
-        controlled(list + i);
-        atom = Load(base, atoms), space = Load(base, component + kSpaceBases);
-        continue;
+        controlled(bone, base[controls + bone]);
+        atom = Load(base, atoms), space = Load(base, component + kSpaceBases), visible = Load(base, component + kVisible);
       }
-      Matrix m = AtomMatrix(base + atom + bone * 32);
-      if (bone)
-        m = Multiply(m, LoadMatrix(base + space + Load(base, skeleton + bone * kBoneSize + kBoneParent) * 64));
-      StoreMatrix(base + space + bone * 64, m);
     }
   }
 }

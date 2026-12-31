@@ -1,26 +1,22 @@
-// ME1-NX (2026-12-31): the characters' skeletons: fewer poses for those nobody sees (me2nx_pose_rate.h), and their memory
-// asked for ahead.
+// ME1-NX (2026-12-31), for Mass Effect 2 since the same day: the characters' skeletons: fewer poses for those nobody sees
+// (me2nx_pose_rate.h), and their memory asked for ahead.
 //
-// USkeletalMeshComponent::Tick (sub_824C1058) was a quarter of the game thread's work in a fight (run 19's stacks) and 8 ms
-// a frame on the Citadel (run 24), most of it UpdateSkelPose (sub_824C5B50) and the transform update after it. The
-// animations' own tick is before that and goes on as ever: their time, their notifies (steps, sounds), what they lead to.
+// In Mass Effect USkeletalMeshComponent::Tick was a quarter of the game thread's work in a fight, most of it UpdateSkelPose
+// and the transform update after it; Mass Effect 2 has the same two [sub_82537FE0, sub_8253DC80]. The animations' own tick
+// is before that and goes on as ever: their time, their notifies (steps, sounds), what they lead to.
 //
-// A character that is drawn takes a new pose in every frame, however small it is. (For one run those a tenth of the picture
-// high took every second one. In a cutscene the picture is not taken by the camera the mesh's tick asks for its distance, so
-// the people right in front of it went at half the rate: run 25, the way into the Citadel. No rule may lean on that camera
-// alone.) Less often is only for an actor that
-//   - is a character or a placed object (me2nx::MayWait): a cutscene's cameras hang on skeletons that are never seen. A
-//     conversation's stage may wait too, but only farther than kStage from the picture and the game's camera; and
+// A character that is drawn takes a new pose in every frame, however small it is. Less often is only for an actor that
+//   - is a character (me2nx::MayWait): a cutscene's cameras hang on skeletons that are never seen (ME1-NX's run 27); and
 //   - was not rendered for a second, and
 //   - is not within kClose of where the picture is taken from (SeenFrom: the rendering thread's own view, right in a
-//     cutscene too) nor of the point the camera looks at: the next shot of a conversation is of it, and
+//     cutscene too): the next shot of a conversation is of it. (Mass Effect also asked its camera where it looks in every
+//     such tick, and that point counted too. Mass Effect 2 does not, so kClose is twice ME1-NX's.); and
 //   - has no skeleton that moves it (root motion) or has physics blended in (it falls).
 // Every fourth frame then (me2nx_unseen_pose_every), every second one within kShadow of an actor that is in the picture: its
-// shadow may be too. Before run 26 everyone within 15 m of anyone in the picture took every pose, which on the Presidium
-// was nearly everyone: of 88 skeletons out of sight 21 went without one.
+// shadow may be too.
 //
-// The engine leaves the pose out by itself for a mesh not rendered for a second, unless bUpdateSkelWhenNotRendered is set,
-// and here it is set for all: the flag is taken away for the length of the tick.
+// The engine leaves the pose out by itself for a mesh not rendered for a second, unless bUpdateSkelWhenNotRendered is set:
+// the flag is taken away for the length of the tick.
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -39,6 +35,7 @@
 #include <rex/ppc.h>
 
 #include "me2nx_logging.h"
+#include "me2nx_object_names.h"
 #include "me2nx_pose_rate.h"
 #include "me2nx_skeletons.h"
 #include "me2nx_tick.h"
@@ -51,35 +48,31 @@ REXCVAR_DEFINE_INT32(me2nx_unseen_pose_every, 4, "ME2/CPU",
 
 extern std::atomic<uint64_t> g_sa2_game_frames;  // src/sa2_capture.cpp: counted at each Swap
 
-REX_EXTERN(__imp__sub_824C1058);  // USkeletalMeshComponent::Tick(FLOAT seconds)
-REX_EXTERN(__imp__sub_824C5B50);  // USkeletalMeshComponent::UpdateSkelPose(FLOAT seconds, UBOOL face)
-REX_EXTERN(__imp__sub_827BF918);  // the point a camera looks at: FVector(camera)
+REX_EXTERN(__imp__sub_82537FE0);  // USkeletalMeshComponent::Tick(FLOAT seconds)
+REX_EXTERN(__imp__sub_8253DC80);  // USkeletalMeshComponent::UpdateSkelPose(FLOAT seconds, UBOOL face)
 
 namespace {
 
-// USkeletalMeshComponent (Engine.xxx has the order of the properties, sub_824C5B50 the offsets).
+// USkeletalMeshComponent (the offsets: sub_82537FE0 and sub_8253DC80 beside Mass Effect's sub_824C1058 and sub_824C5B50).
 constexpr uint32_t kOwner = 76;
-constexpr uint32_t kLastRender = 608;
-constexpr uint32_t kSkeletalMesh = 640, kAnimations = 648, kNodes = 652, kMeshObject = 676, kSpaceBases = 684,
-                   kLocalAtoms = 696, kRequired = 708, kParent = 720;
-constexpr uint32_t kPhysicsWeight = 672;
-constexpr uint32_t kFlags = 868;
-constexpr uint32_t kUpdateWhenNotRendered = 0x80000000u;
-constexpr uint32_t kRootMotion = 1008;             // RootMotionMode, PreviousRMM, PendingRMM, OldPendingRMM: a byte each
+constexpr uint32_t kLastRender = 432;
+constexpr uint32_t kSkeletalMesh = 496, kAnimations = 508, kNodes = 512, kMeshObject = 540, kSpaceBases = 548,
+                   kLocalAtoms = 560, kRequired = 572, kParent = 584;
+constexpr uint32_t kPhysicsWeight = 532;
+constexpr uint32_t kFlags = 760;
+constexpr uint32_t kUpdateWhenNotRendered = 0x40000000u;
+constexpr uint32_t kRootMotion = 1004;             // RootMotionMode, PreviousRMM, PendingRMM, OldPendingRMM: a byte each
 constexpr uint8_t kIgnore = 2;                     // RMM_Ignore
-constexpr uint32_t kRootRotation = 1016;           // RootMotionRotationMode, a byte; 0: RMRM_Ignore
-constexpr uint32_t kComponentSize = 1152;
+constexpr uint32_t kRootRotation = 1012;           // RootMotionRotationMode, a byte; 0: RMRM_Ignore
+constexpr uint32_t kComponentSize = 1216;
 // AActor
-constexpr uint32_t kActorLastRender = 188, kActorLocation = 260;
-// ACamera: the view it has, FTPOV: a location, a rotation, the angle across
-constexpr uint32_t kView = 524, kViewAngle = 548;
+constexpr uint32_t kActorLastRender = 200, kActorLocation = 272;
 
-constexpr uint32_t kWorld = 0x82EAEA94u;    // GWorld; + 84 its persistent level, + 60 its actors, the first: AWorldInfo
-constexpr uint32_t kTimeSeconds = 740;      // AWorldInfo::TimeSeconds
+constexpr uint32_t kWorld = 0x833C6090u;    // GWorld; + 84 its persistent level, + 60 its actors, the first: AWorldInfo
+constexpr uint32_t kTimeSeconds = 776;      // AWorldInfo::TimeSeconds
 constexpr float kUnseen = 1.0f;             // seconds, as the engine's own rule
-constexpr float kClose = 1000.0f;           // 10 m
+constexpr float kClose = 2000.0f;           // 20 m
 constexpr float kShadow = 800.0f;           // 8 m
-constexpr float kStage = 8000.0f;           // 80 m: a stage's own cameras are 34 m from it at most, and animations move them
 
 uint32_t Load(const uint8_t* base, uint32_t va) {
   return __builtin_bswap32(*reinterpret_cast<const uint32_t*>(base + va));
@@ -141,7 +134,7 @@ class Ahead {
     add(kSpaceBases, {0, 64, 128, 192});
     add(kLocalAtoms, {0, 64});
     add(kRequired, {0});
-    add(kParent, {640, 704});
+    add(kParent, {kSkeletalMesh & ~63u, kSpaceBases & ~63u});
     add(kNodes, {0});
     if (const uint32_t list = Load(base, component + kNodes))
       for (uint32_t i = 0, n = std::min(Load(base, component + kNodes + 4), kNodesAhead); i < n; ++i) {
@@ -165,7 +158,7 @@ class Ahead {
 struct GameMemory {
   const uint8_t* base;
   uint32_t u32(uint32_t va) const { return Load(base, va); }
-  uint16_t u16(uint32_t va) const { return __builtin_bswap16(*reinterpret_cast<const uint16_t*>(base + va)); }
+  std::string name(uint32_t number) const { return me2nx::NameText(base, number); }
 };
 
 struct Skeletons {
@@ -174,15 +167,10 @@ struct Skeletons {
   Ahead ahead;
   const uint32_t unseen_every = uint32_t(REXCVAR_GET(me2nx_unseen_pose_every));
   uint32_t tick = 0;            // me2nx::tick's, the last seen here
-  uint32_t looking = 0;         // the mesh whose tick this is: the point sub_827BF918 gives is the camera's
-  bool known = false;
-  Point focus;                  // the point the camera looks at
   std::vector<Point> seen, seen_now;  // where the actors rendered in the last second were in the last tick; so far in this
   // For the log, since the last line.
-  uint32_t ticks = 0, frames = 0, unseen = 0, rigs = 0, stages = 0, close = 0, tied = 0, waited = 0;
+  uint32_t ticks = 0, frames = 0, unseen = 0, rigs = 0, close = 0, tied = 0, waited = 0;
   double ms = 0.0;
-  Point eye;                    // the game's camera, and the angle across its picture in degrees
-  float angle = 0.0f;
 };
 
 // The game's thread's: its first tick makes it.
@@ -205,29 +193,22 @@ uint32_t Every(Skeletons& s, const uint8_t* base, me2nx::PoseRate::Actor& a) {
     return 1;
   }
   a.unseen = true;
-  const me2nx::Waits kind = s.may_wait(GameMemory{base}, a.actor);
-  if (kind == me2nx::Waits::kNever) {
+  if (!s.may_wait(GameMemory{base}, a.actor)) {
     ++s.rigs;
     return 1;
   }
-  const bool stage = kind == me2nx::Waits::kStage;
-  const float reach = stage ? kStage : kClose;
   const uint64_t frame = g_sa2_game_frames.load(std::memory_order_relaxed);
-  bool known = false, close = s.known && (Within(reach, at, s.focus) || (stage && Within(reach, at, s.eye)));
+  bool known = false, close = false;
   for (const Eye& e : g_eyes) {
     const uint64_t of = e.frame.load(std::memory_order_acquire);
     if (!of || of + kFresh < frame) continue;
     known = true;
-    close |= Within(reach, at, {e.x.load(std::memory_order_relaxed), e.y.load(std::memory_order_relaxed),
+    close |= Within(kClose, at, {e.x.load(std::memory_order_relaxed), e.y.load(std::memory_order_relaxed),
                                  e.z.load(std::memory_order_relaxed)});
   }
   if (!known || close) {
     ++s.close;
     return 1;
-  }
-  if (stage) {
-    ++s.stages;
-    return s.unseen_every;
   }
   for (const Point& p : s.seen)
     if (Within(kShadow, at, p)) return std::min(s.unseen_every, 2u);
@@ -254,20 +235,20 @@ std::string Report() {
   for (const Eye& e : g_eyes)
     if (e.frame.load() > newest->frame.load()) newest = &e;
   std::string line = fmt::format("a frame: {:.1f} skeletons, {:.2f} ms; {:.1f} not seen for a second ({:.1f} actors of them "
-                                 "close to the camera, {:.1f} that may carry a camera, {:.1f} stages far away), {:.1f} moved by their animation or physics; {:.1f} kept their pose; "
-                                 "the picture from {:.0f} {:.0f} {:.0f}, the game's camera at {:.0f} {:.0f} {:.0f}, {:.0f} degrees",
-                                 s.ticks / n, s.ms / n, s.unseen / n, s.close / n, s.rigs / n, s.stages / n, s.tied / n, s.waited / n, newest->x.load(),
-                                 newest->y.load(), newest->z.load(), s.eye.x, s.eye.y, s.eye.z, s.angle);
-  s.ticks = s.frames = s.unseen = s.rigs = s.stages = s.close = s.tied = s.waited = 0;
+                                 "close to the camera, {:.1f} that may carry a camera), {:.1f} moved by their animation or "
+                                 "physics; {:.1f} kept their pose; the picture from {:.0f} {:.0f} {:.0f}",
+                                 s.ticks / n, s.ms / n, s.unseen / n, s.close / n, s.rigs / n, s.tied / n, s.waited / n,
+                                 newest->x.load(), newest->y.load(), newest->z.load());
+  s.ticks = s.frames = s.unseen = s.rigs = s.close = s.tied = s.waited = 0;
   s.ms = 0.0;
   return line;
 }
 }  // namespace me2nx::skeletons
 
-// void USkeletalMeshComponent::Tick(FLOAT seconds) [sub_824C1058]
-REX_HOOK_RAW(sub_824C1058) {
+// void USkeletalMeshComponent::Tick(FLOAT seconds) [sub_82537FE0]
+REX_HOOK_RAW(sub_82537FE0) {
   if (!me2nx::tick::Inside(&ctx)) {
-    __imp__sub_824C1058(ctx, base);
+    __imp__sub_82537FE0(ctx, base);
     return;
   }
   Skeletons& s = Get();
@@ -302,30 +283,15 @@ REX_HOOK_RAW(sub_824C1058) {
     }
   }
   if (hide) Store(base, component + kFlags, Load(base, component + kFlags) & ~kUpdateWhenNotRendered);
-  s.looking = component;
-  __imp__sub_824C1058(ctx, base);
-  s.looking = 0;
+  __imp__sub_82537FE0(ctx, base);
   if (hide) Store(base, component + kFlags, Load(base, component + kFlags) | kUpdateWhenNotRendered);
   s.ahead.End(base, component);
   if (measure) s.ms += std::chrono::duration<double, std::milli>(me2nx::tick::Clock::now() - from).count();
 }
 
-// void USkeletalMeshComponent::UpdateSkelPose(FLOAT seconds, UBOOL face) [sub_824C5B50]
-REX_HOOK_RAW(sub_824C5B50) {
+// void USkeletalMeshComponent::UpdateSkelPose(FLOAT seconds, UBOOL face) [sub_8253DC80]
+REX_HOOK_RAW(sub_8253DC80) {
   // The poses it went without are made up for: its face and sounds go by the time given here.
   if (ctx.f1.f64 > 0.0 && me2nx::tick::Inside(&ctx)) ctx.f1.f64 = double(float(ctx.f1.f64) + Get().rate.Behind(ctx.r3.u32));
-  __imp__sub_824C5B50(ctx, base);
-}
-
-// FVector ACamera::...() const [sub_827BF918]: result in r3's memory. The mesh's tick asks it for its distance.
-REX_HOOK_RAW(sub_827BF918) {
-  const uint32_t result = ctx.r3.u32, camera = ctx.r4.u32;
-  __imp__sub_827BF918(ctx, base);
-  if (!me2nx::tick::Inside(&ctx)) return;
-  Skeletons& s = Get();
-  if (!s.looking) return;
-  s.focus = LoadPoint(base, result);
-  s.eye = LoadPoint(base, camera + kView);
-  s.angle = LoadF(base, camera + kViewAngle);
-  s.known = true;
+  __imp__sub_8253DC80(ctx, base);
 }

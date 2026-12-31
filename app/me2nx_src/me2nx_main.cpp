@@ -183,7 +183,7 @@ class Me2nxApp : public rex::ReXApp {
            // (me2nx_frame_pacing.cpp).
            "me2_fps_limit = 30\n"
            // The hashes of the pixel shaders that begin the final pass (DA2: its gameplay tonemap): that pass stays at
-           // the display's size when a menu draws after it. None yet for Mass Effect: to be read off the frame log.
+           // the display's size when a menu draws after it. None yet: to be read off the frame log.
            "me2nx_renut_ui_sticky_starters = \"\"\n"
            // The alpha test's function is part of the pipeline. Without it every pixel shader has a discard, also
            // those of opaque walls, and the GPU shades pixels before it knows whether they are hidden. Off in the ports
@@ -191,12 +191,12 @@ class Me2nxApp : public rex::ReXApp {
            // is compiled in play); SvR2007-NX has it on, and tools/mac/package_shaders.sh compiles these variants.
            "banjo_deko3d_alpha_spec = true\n"
            // The stack sampler (switch_profile_stacks and switch_profile_report, both off; me2.toml turns them on): Unreal's
-           // game thread, which begins at 82216EF0, and its rendering thread (8239D820) every 1 ms; only the stutters are
+           // game thread, which begins at 82857148, and its rendering thread (827BD330) every 1 ms; only the stutters are
            // written, into logs/rex/rex_hitches.log (tools/hitch_report.py). It makes stutters of its own: every 10 s,
            // 80 ms (run 12).
            "switch_profile_stacks_top = 1\n"
-           "switch_profile_stacks_always = \"X82216EF0,X8239D820\"\nswitch_profile_hitches_only = true\n"
-           // Unreal's game thread: the XEX's own main thread starts it (822171C0), names it "Main Thread" and then only
+           "switch_profile_stacks_always = \"X82857148,X827BD330\"\nswitch_profile_hitches_only = true\n"
+           // Unreal's game thread: the XEX's own main thread starts it (828573B0), names it "Main Thread" and then only
            // sleeps. It has core 0 alone, as Eclipse::Update in DAO and DA2 (switch_main_core_thread, the SDK's
            // xthread.cpp); the others, the rendering thread first, share the rest.
            "switch_main_core_thread = \"Main Thread\"\n"
@@ -211,8 +211,9 @@ class Me2nxApp : public rex::ReXApp {
            // time and memory; FXAA in the upscale).
            "me2_renut_no_game_msaa = true\n"
            // The velocity target of the motion blur (16_16) keeps 0 to 1 with 0.5 for "still" and is resolved without an
-           // exponent bias. The bias of 5 that ME2's port adds to such resolves made every value 32 times larger: every
-           // moving mesh was blurred at the greatest speed (run 6).
+           // exponent bias. The bias of 5 that an older port adds to such resolves made every value 32 times larger: every
+           // moving mesh was blurred at the greatest speed (ME1-NX, run 6). Mass Effect 2 gives a bias only to its
+           // scene's 7e3 target (3, sub_827CFBB0; its resolves take it back, sub_827D0258), so the same here.
            "me2_renut_fixed16_resolve_range = false\n"
            // The movies' pixel shaders (Y, Cr, Cb, and with alpha; the game compiles them at start): the final pass starts
            // at its own size with them, so that the 720p films do not go through the scene's 540p.

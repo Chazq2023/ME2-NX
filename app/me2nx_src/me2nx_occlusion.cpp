@@ -2,12 +2,14 @@
 // renderer. DAO-NX's and DAO2-NX's (from the core of Lazarus's app/me2_src/me2_occlusion.cpp, GPL-3.0 as the rest of
 // this tree): host queries around the draws of an open guest query, the guest query answered from their results.
 //
-// WHAT MASS EFFECT DOES (default.xex 0.0.0.21, from its code)
-//   IDirect3DQuery9::Issue = sub_82228F58(query, flags): flags bit 1 = D3DISSUE_BEGIN, bit 0 = D3DISSUE_END. Query: +0
-//   device, +4 type (9 = occlusion), +20 the fence, +24.. the counters (-275 until the GPU wrote them), +144 how many.
-//   GetData = sub_82229158(query, pData, size, flags). Its one caller is the engine's read sub_826E7C98(query, pData):
-//   GetData(query, pData, 4, D3DGETDATA_FLUSH) again and again while it answers S_FALSE, up to 100,000 times, then the
-//   count divided by the MSAA samples of a pixel. So every reader waits. sub_82392F28 calls that read (eight times).
+// WHAT MASS EFFECT 2 DOES (default.xex, from its code)
+//   IDirect3DQuery9::Issue = sub_82A80318(query, flags): flags bit 1 = D3DISSUE_BEGIN, bit 0 = D3DISSUE_END. Query: +0
+//   device, +4 type (9 = occlusion), +20 the fence, +24.. the counters, +148 how many.
+//   GetData = sub_82A805A0(query, pData): the linker dropped the size and the flags, the same in every call. Its one
+//   caller is the engine's read sub_827CEEA0(query, pData, wait): again and again while it answers S_FALSE, if `wait`,
+//   up to 100,000 times; then the count divided by the MSAA samples of a pixel. Readers: sub_82697138 (an object of the
+//   scene, its component at +8 of the second argument), sub_82696C08 (the lens flares' lights), sub_826974A8 and
+//   sub_826A83C8 (shadows) and sub_82748C08 (a primitive's screen percentage, the only one that may not wait).
 //
 // The runs named below are DAO-NX's and DAO2-NX's: the measurements behind this design.
 // WHY
@@ -47,12 +49,12 @@
 //   banjo_renut_ab_target 19 (the options menu's "Culling" test): every other 4 s every query answered visible (the
 //   behaviour before), the "[renut A/B]" line compares the halves.
 //   ME1-NX (2026-12-31): two readers use the count itself, not only whether it is 0: the lens flares (me2nx_flare_counts.h;
-//   sub_82393998 keeps their counts). They never get the "visible" answer. And the engine's read divides by the samples
+//   here the read inside sub_82696C08). They never get the "visible" answer. And the engine's read divides by the samples
 //   of a pixel (2: the console draws with 2x MSAA), which this renderer draws once: the count is multiplied by them, or
 //   every flare would have half its strength and an object of one pixel none.
 //   ME1-NX (2026-12-31): the engine takes its queries from a pool and asks for up to eight hidden objects with one, so what
 //   a query found before says nothing about the object it is used for now. For the objects of the scene the reader therefore
-//   says which one it asks about (tools/fetch_ahead.py, OBJECT), and a late answer comes from that object's own history
+//   says which one it asks about (here the hook of sub_82697138), and a late answer comes from that object's own history
 //   (me2nx_occlusion_history.h): visible before = visible at once, hidden for ten answers = still hidden at once, else the
 //   wait. Without it the slow frames at the first view over the Citadel drew ~250 objects of ~600 that were behind
 //   something. And when every wait of the frame before ran out, the GPU is a whole frame behind: one short try, not 3 ms.
@@ -294,10 +296,9 @@ constexpr int64_t kShortWaitUs = 500;
 
 me2nx::OcclusionHistory g_history;  // the scene's objects; UE3's rendering thread only
 
-thread_local bool t_measured = false;  // this thread's last answer was the GPU's own count
 thread_local uint32_t t_object = 0;    // the object (its component) the waiting read asks about, 0 = not said
-constexpr uint32_t kObjectMark = 0x4D453142u;  // tools/fetch_ahead.py, OBJECT
-thread_local int t_wait = -1;  // 1 around the GetData of the engine's waiting read sub_826E7C98, -1 elsewhere
+thread_local uint32_t t_flares = 0;    // the view whose lens flares' lights are read, 0 = none
+thread_local int t_wait = -1;  // around the GetData of the engine's read sub_827CEEA0: whether it waits; -1 elsewhere
 
 bool Enabled() {
   int e = g_enabled.load(std::memory_order_relaxed);
@@ -652,10 +653,41 @@ void Report() {
 // The samples of a pixel the engine's read divides by: its table (4, 2, 2, 2, 1) at the scene's mode (1). The renderer
 // draws one.
 uint32_t EngineSamples(const uint8_t* base) {
-  constexpr uint32_t kMode = 0x82E5DC38, kTable = 0x82E5DC50;
+  constexpr uint32_t kMode = 0x8336AFD4, kTable = 0x8336AFEC;
   const uint32_t mode = LoadBE(base, kMode);
   const uint32_t samples = mode < 5 ? LoadBE(base, kTable + mode * 4) : 1;
   return samples >= 1 && samples <= 4 ? samples : 1;
+}
+
+// The light whose query this is, in the list of the view (+4: its state; there +56: 12 bytes a light, +4 the light, +8 its
+// query). The reader goes through the list from its start, so the search goes on where the last one ended.
+uint32_t FlareLight(const uint8_t* base, uint32_t view, uint32_t query) {
+  thread_local uint32_t next = 0;
+  const uint32_t state = LoadBE(base, view + 4);
+  const uint32_t list = LoadBE(base, state + 56), count = LoadBE(base, state + 60);
+  if (!list || count > 4096)
+    return 0;
+  for (uint32_t i = 0; i < count; ++i) {
+    const uint32_t at = next + i < count ? next + i : (next + i) % count;
+    if (LoadBE(base, list + at * 12 + 8) == query) {
+      next = at + 1 < count ? at + 1 : 0;
+      return LoadBE(base, list + at * 12 + 4);
+    }
+  }
+  return 0;
+}
+
+// A flare's count: one the GPU has not given yet is the last one it gave (me2nx_flare_counts.h).
+uint32_t FlareCount(const uint8_t* base, uint32_t view, uint32_t query, bool measured, uint32_t count) {
+  static std::mutex mutex;
+  static me2nx::FlareCounts counts;
+  const uint32_t light = FlareLight(base, view, query);
+  std::lock_guard<std::mutex> lock(mutex);
+  // By the view's state: the view itself is made anew every frame.
+  count = counts.Take(LoadBE(base, view + 4), light ? light : query, measured, count,
+                      g_sa2_game_frames.load(std::memory_order_relaxed));
+  st_flares[measured ? 0 : count ? 1 : 2].fetch_add(1, std::memory_order_relaxed);
+  return count;
 }
 
 void Install() {
@@ -669,14 +701,15 @@ void Install() {
 
 }  // namespace
 
-REX_EXTERN(__imp__sub_82228F58);
-REX_EXTERN(__imp__sub_82229158);
-REX_EXTERN(__imp__sub_826E7C98);
-REX_EXTERN(__imp__sub_82393998);
+REX_EXTERN(__imp__sub_82A80318);
+REX_EXTERN(__imp__sub_82A805A0);
+REX_EXTERN(__imp__sub_827CEEA0);
+REX_EXTERN(__imp__sub_82697138);
+REX_EXTERN(__imp__sub_82696C08);
 
-// IDirect3DQuery9::Issue(query, flags) [sub_82228F58; DA2 sub_82624FB8]. Its direct callers call it through this hook
+// IDirect3DQuery9::Issue(query, flags) [sub_82A80318]. Its direct callers call it through this hook
 // because tools/direct_calls.py sees its address here (post-codegen: python3 tools/direct_calls.py --redo).
-BANJO_RENUT_HOOK_RAW(sub_82228F58) {
+BANJO_RENUT_HOOK_RAW(sub_82A80318) {
   const uint32_t query = ctx.r3.u32, flags = ctx.r4.u32;
   if (query && (flags & 3) && LoadBE(base, query + 4) == 9 && Enabled()) {
     Install();
@@ -704,69 +737,77 @@ BANJO_RENUT_HOOK_RAW(sub_82228F58) {
       }
     }
   }
-  __imp__sub_82228F58(ctx, base);
+  __imp__sub_82A80318(ctx, base);
 }
 
-// HRESULT IDirect3DQuery9::GetData(D3DQuery*, void* pData, DWORD size, DWORD flags) [sub_82229158; DA2 sub_82625268]:
-// for an occlusion query (type word +4 = 9) the count from the host queries (see above), "visible" (a large count)
+// HRESULT IDirect3DQuery9::GetData(D3DQuery*, void* pData) [sub_82A805A0], the size (4) and the flags dropped by the
+// linker: for an occlusion query (type word +4 = 9) the count from the host queries (see above), "visible" (a large count)
 // when it cannot be had, or S_FALSE with nothing written for a reader that does not wait. Other query types keep
 // the game's own GetData.
-BANJO_RENUT_HOOK_RAW(sub_82229158) {
-  const uint32_t query = ctx.r3.u32, out = ctx.r4.u32, size = ctx.r5.u32;
+BANJO_RENUT_HOOK_RAW(sub_82A805A0) {
+  const uint32_t query = ctx.r3.u32, out = ctx.r4.u32;
   if (query && LoadBE(base, query + 4) == 9) {
     const Reply reply = Enabled() ? Answer(query) : Reply{};
     if (Enabled())
       Report();
-    t_measured = reply.measured;
     if (reply.no_result) {
       ctx.r3.u64 = 1;  // S_FALSE: not ready, nothing written
       return;
     }
-    if (out && size >= 4)
-      *reinterpret_cast<uint32_t*>(base + out) = __builtin_bswap32(reply.count * (t_wait == 1 ? EngineSamples(base) : 1));
+    uint32_t count = reply.count;
+    if (t_flares && Enabled())
+      count = FlareCount(base, t_flares, query, reply.measured, count);
+    if (out)
+      *reinterpret_cast<uint32_t*>(base + out) = __builtin_bswap32(count * (t_wait >= 0 ? EngineSamples(base) : 1));
     ctx.r3.u64 = 0;  // S_OK
     return;
   }
-  __imp__sub_82229158(ctx, base);
+  __imp__sub_82A805A0(ctx, base);
 }
 
-// The engine's occlusion result read [sub_826E7C98(query, pData)]: it waits for the answer (see above).
-BANJO_RENUT_HOOK_RAW(sub_826E7C98) {
+// The engine's occlusion result read [sub_827CEEA0(query, pData, wait)] (see above).
+BANJO_RENUT_HOOK_RAW(sub_827CEEA0) {
   const int saved = t_wait;
-  t_object = ctx.r7.u32 == kObjectMark ? ctx.r6.u32 : 0;
-  if (t_object) {
-    // Where the picture is taken from: the one place that is right in a cutscene too (me2nx_skeletons.cpp).
-    static uint32_t last_view = 0;
-    static uint64_t last_frame = 0;
-    const uint32_t view = ctx.r8.u32;
-    const uint64_t frame = g_sa2_game_frames.load(std::memory_order_relaxed);
-    if (view && (view != last_view || frame != last_frame)) {
-      last_view = view, last_frame = frame;
-      constexpr uint32_t kViewOrigin = 384;  // FSceneView::ViewOrigin (sub_824F50B0 measures distances from it), + 12: w
-      const auto at = [&](uint32_t i) { return std::bit_cast<float>(LoadBE(base, view + kViewOrigin + i * 4)); };
-      if (at(3) > 0.0f)  // a perspective view: a point, not a direction
-        me2nx::skeletons::SeenFrom(at(0), at(1), at(2), frame);
-    }
-  }
-  ctx.r7.u64 = 0;  // said once: the other readers (lights, flares) do not say anything
-  t_wait = 1;
-  __imp__sub_826E7C98(ctx, base);
+  t_wait = ctx.r5.u32 ? 1 : 0;
+  __imp__sub_827CEEA0(ctx, base);
   t_wait = saved;
+}
+
+// Whether an object of the scene was visible in the last frame, and the question about it for this one
+// [sub_82697138(the view's state, the object: +8 its component, the view)]: for the read inside, which object it is about.
+BANJO_RENUT_HOOK_RAW(sub_82697138) {
+  const uint32_t view = ctx.r5.u32;
+  t_object = LoadBE(base, ctx.r4.u32 + 8);
+  // Where the picture is taken from: the one place that is right in a cutscene too (me2nx_skeletons.cpp).
+  static uint32_t last_view = 0;
+  static uint64_t last_frame = 0;
+  const uint64_t frame = g_sa2_game_frames.load(std::memory_order_relaxed);
+  if (view != last_view || frame != last_frame) {
+    last_view = view, last_frame = frame;
+    constexpr uint32_t kViewOrigin = 384;  // FSceneView::ViewOrigin (sub_8269BED8 measures distances from it), + 12: w
+    const auto at = [&](uint32_t i) { return std::bit_cast<float>(LoadBE(base, view + kViewOrigin + i * 4)); };
+    if (at(3) > 0.0f)  // a perspective view: a point, not a direction
+      me2nx::skeletons::SeenFrom(at(0), at(1), at(2), frame);
+  }
+  __imp__sub_82697138(ctx, base);
   t_object = 0;
 }
 
-// TMap<light, count>::Set(map, light, count) [sub_82393998], called only by the results' reader (sub_82392F28), right after
-// the read of that light's query: how much of a lamp is visible, for its lens flare. A count the GPU has not given yet is
-// the last one it gave (me2nx_flare_counts.h).
-BANJO_RENUT_HOOK_RAW(sub_82393998) {
-  if (Enabled()) {
-    static std::mutex mutex;
-    static me2nx::FlareCounts counts;
-    std::lock_guard<std::mutex> lock(mutex);
-    const uint32_t count = counts.Take(ctx.r3.u32, ctx.r4.u32, t_measured, ctx.r5.u32,
-                                       g_sa2_game_frames.load(std::memory_order_relaxed));
-    st_flares[t_measured ? 0 : count ? 1 : 2].fetch_add(1, std::memory_order_relaxed);
-    ctx.r5.u64 = count;
-  }
-  __imp__sub_82393998(ctx, base);
+// How much of each lamp is visible, for its lens flare [sub_82696C08(view)]: the counts of the lights in the list of the
+// view's state into the view's table (+956). The game does this again after each object of the scene, always with the same
+// answers: once a frame is enough. A table with nothing in it (+960) belongs to a view that has not been here.
+BANJO_RENUT_HOOK_RAW(sub_82696C08) {
+  thread_local uint32_t done_view = 0, done_state = 0;
+  thread_local uint64_t done_frame = 0;
+  const uint32_t view = ctx.r3.u32, state = LoadBE(base, view + 4);
+  const uint64_t frame = g_sa2_game_frames.load(std::memory_order_relaxed);
+  if (Enabled() && view == done_view && state == done_state && frame == done_frame && LoadBE(base, view + 960) > 0)
+    return;
+  done_view = view, done_state = state, done_frame = frame;
+  const uint32_t object = t_object;
+  t_object = 0;
+  t_flares = view;
+  __imp__sub_82696C08(ctx, base);
+  t_flares = 0;
+  t_object = object;
 }

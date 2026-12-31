@@ -9,47 +9,34 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), 
 ap = argparse.ArgumentParser()
 ap.add_argument('--image', default=os.path.join(ROOT, 'out/default_image.bin'))
 ap.add_argument('--seconds', type=float, default=25)
-ap.add_argument('--only', default='', help='one part: gc, purge, packer, objects, names, properties, copies')
+ap.add_argument('--only', default='', help='one part: purge, objects, names, copies, bones')
 A = ap.parse_args()
-PROPS = 'me2nx_property_names.h'
-GC, PACK, NAMES, HOOKS = 'me2nx_gc_mark.h', 'me2nx_rect_packer.h', 'me2nx_object_names.h', 'me2nx_native_cpu.cpp'
+NAMES, HOOKS, BONES, BONE_HOOKS = 'me2nx_object_names.h', 'me2nx_native_cpu.cpp', 'me2nx_bones.h', 'me2nx_native_bones.cpp'
 MISTAKES = (   # part, file, what is there, what is put in its place
-    ('gc', GC, 'r.kind != 2 && (p->L8', '(p->L8'),
-    ('gc', GC, 'p->S32(r.slot + 8, 0);', ''),
-    ('gc', GC, 'depth < 8 ? PendingKill(owner, depth + 1) : -1', '0'),
-    ('gc', GC, 'obj <= p->g_.permanent_high', 'obj < p->g_.permanent_low'),
-    ('gc', GC, 'returns = (p->L32(tokens + (to - 1) * 4) >> 24) - (skip >> 24);', 'returns = 0;'),
-    ('gc', HOOKS, 'if (Load(base, kPurging) || Load(base, kToPurge)) purge();', 'if (Load(base, kToPurge)) purge();'),
-    ('gc', HOOKS, 'Store(base, kObjectsSeen, counts.seen);', 'Store(base, kObjectsSeen, counts.seen + 1);'),
-    ('purge', HOOKS, 'if (Load(base, obj + 4) != 0xFFFFFFFFu && !(flags & 0x10000)) {', 'if (!(flags & 0x10000)) {'),
-    ('purge', HOOKS, '(flags & ~0x20u) | 0x10000', 'flags | 0x10000'),
-    ('purge', HOOKS, 'if (next) Store(base, kPurgeIndex, uint32_t(++index));', 'Store(base, kPurgeIndex, uint32_t(++index));'),
+    ('purge', HOOKS, 'Store(base, kWaitingCount, Load(base, kWaitingCount) + 1);', ''),
+    ('purge', HOOKS, 'Store(base, list + uint32_t(place) * 4, Load(base, list + last * 4));', ''),
     ('purge', HOOKS, 'Store(base, kFreeingFlagged, before);', ''),
-    ('purge', HOOKS, 'Store(base, kPurgeIndex, Load(base, kFirstCollected));', 'Store(base, kPurgeIndex, 0);'),
+    ('purge', HOOKS, '& 0x200) != 0', '& 0x400) != 0'),
     ('purge', HOOKS, 'if (Load(base, kKeepSeen)) ', ''),
-    ('packer', PACK, 'if (low >= std::min(', 'if (low > std::min('),
-    ('packer', PACK, 'ax < r.x2 && ay >= r.y1', 'ax <= r.x2 && ay >= r.y1'),
-    ('packer', PACK, 'return Free({r.x1, Sum(r.x1, s.w), r.y2, Sum(r.y2, s.h)}) ||', 'return'),
-    ('packer', PACK, 'Free({r.x2, Sum(r.x2, s.w), r.y1, Sum(r.y1, s.h)});', 'false;'),
-    ('packer', PACK, 'if (s.w <= w && s.h <= h) return false;', 'if (s.w <= w || s.h <= h) return false;'),
-    ('objects', HOOKS, '1ull << 42 : 0', '0ull : 0'),
+    ('purge', HOOKS, 'if (Load(base, kWaiting + 8) != 256) {', 'if (false) {'),
+    ('objects', NAMES, 'if (!~skip) return count;', ''),
     ('objects', NAMES, 'for (++index; index < count', 'for (; index < count'),
     ('names', NAMES, "|| n == 1)) {", ")) {"),
-    ('names', NAMES, 'if (c == 255) return 159;', ''),
     ('names', NAMES, 'number = v + 1;', 'number = v;'),
     ('names', NAMES, 'answer == kFound && plain)', 'answer == kFound)'),
     ('names', NAMES, 'if (uint32_t(k >> 32) == text) {', 'if (uint32_t(k)) {'),
-    ('properties', HOOKS, '8 * first, c.names.data()', '0, c.names.data()'),
-    ('properties', HOOKS, 'base + Load(base, out) + 8 * before', 'base + Load(base, out)'),
-    ('properties', PROPS, 'c.index != now.index || ', ''),
-    ('properties', PROPS, 'c.parent != now.parent || ', ''),
-    ('properties', PROPS, ' || c.count != now.count || c.hash != now.hash', ''),
+    ('names', NAMES, 'int32_t(GuestU32(base, entry) << 7) >> 7', 'int32_t(GuestU32(base, entry) + 1)'),
     ('copies', HOOKS, 'to > from && to - from < bytes', 'false'),
-    ('copies', HOOKS, 'to > from && to - from < bytes', 'to > from && to - from + 1 < bytes'),
     ('copies', HOOKS, 'At(base, from), bytes);', 'At(base, from), bytes & ~1u);'),
     ('copies', HOOKS, 'At(base, ctx.r4.u32), ctx.r5.u32);', 'At(base, ctx.r4.u32), ctx.r5.u32 + 1);'),
     ('copies', HOOKS, 'int(ctx.r4.u32 & 0xFF), ctx.r5.u32)', '0, ctx.r5.u32)'),
     ('copies', HOOKS, '  return base + va;\n', '  return base + va + (va >= 0xE0000000u ? 0x1000u : 0u);\n'),
+    ('bones', BONES, 'bone <= firsts', 'bone < firsts'),
+    ('bones', BONES, 'if (!base[visible + bone])', 'if (false)'),
+    ('bones', BONES, '(wx + yz) * s', '(wx - yz) * s'),
+    ('bones', BONES, 'at >= 0 && at < spaces', 'at >= 0'),
+    ('bones', BONES, '? 1 : 0; round >= 0', '? 0 : 0; round >= 0'),
+    ('bones', BONE_HOOKS, 'ctx.r7.u64 = for_controllers', 'ctx.r7.u64 = 0'),
 )
 
 
@@ -58,7 +45,10 @@ def one(m):
     with tempfile.TemporaryDirectory() as t:
         shutil.copytree(os.path.join(ROOT, 'app/me2nx_src'), os.path.join(t, 'app/me2nx_src'))
         shutil.copytree(os.path.join(ROOT, 'tools/tests/native_cpu'), os.path.join(t, 'tools/tests/native_cpu'))
-        shutil.copy(os.path.join(ROOT, 'tools/ppc_mini.py'), os.path.join(t, 'tools'))
+        for f in ('ppc_mini.py', 'me2nx_listing_index.py'): shutil.copy(os.path.join(ROOT, 'tools', f), os.path.join(t, 'tools'))
+        os.symlink(os.path.join(ROOT, 'out'), os.path.join(t, 'out'))   # the listing, for the vector instructions
+        os.symlink(os.path.join(ROOT, 'app/generated'), os.path.join(t, 'app/generated'))
+        os.symlink(os.path.join(ROOT, 'app/me2nx_overrides.toml'), os.path.join(t, 'app/me2nx_overrides.toml'))
         p = os.path.join(t, 'app/me2nx_src', name)
         with open(p) as f: s = f.read()
         if s.count(there) != 1: return f'{s.count(there)} times in the source'

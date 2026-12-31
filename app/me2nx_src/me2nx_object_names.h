@@ -1,10 +1,11 @@
-// ME1-NX (2026-12-30): two of Unreal's lookups, natively (me2nx_native_cpu.cpp has the hooks and why): the next object of
-// a class [sub_82210970] and a name's number [sub_82389648]. No game or SDK headers, so that the test
-// (tools/tests/native_cpu) builds them alone and compares them with the game's own PowerPC code.
+// ME1-NX (2026-12-30), for Mass Effect 2 since 2026-12-31: two of Unreal's lookups, natively (me2nx_native_cpu.cpp has the
+// hooks and why): the next object of a class [sub_822C1E88] and a name's number [sub_8279C5E8]. No game or SDK headers, so
+// that the test (tools/tests/native_cpu) builds them alone and compares them with the game's own PowerPC code.
 #pragma once
 #include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <string>
 
 namespace me2nx {
 
@@ -28,6 +29,7 @@ inline uint64_t GuestU64(const uint8_t* base, uint32_t a) {
 // `skip`; the count when there is none. `list`, `count`: GObjObjects. The game looks at each of the 64,000 objects in
 // turn and waits for the memory of each; here the ones ahead are already on their way.
 inline int32_t NextObject(const uint8_t* base, uint32_t list, int32_t count, uint32_t cls, uint64_t skip, int32_t index) {
+  if (!~skip) return count;  // the game takes no object at all then
   for (++index; index < count; ++index) {
     if (index + 12 < count) {
       if (const uint32_t ahead = GuestU32(base, list + uint32_t(index + 12) * 4)) {
@@ -44,9 +46,31 @@ inline int32_t NextObject(const uint8_t* base, uint32_t list, int32_t count, uin
   return index;
 }
 
-// Unreal's name table: 4096 chains by a checksum of the name in capitals; an entry has its number at +0, the next one at
-// +12 and the text (16-bit characters) from +16. With some 60,000 names a chain is long, and each step on it is a wait for
-// memory. Entries are never removed, so where a name was found is kept.
+// Unreal's name table: 4096 chains by a checksum of the name in capitals. An entry of Mass Effect 2 has its number in the
+// low 25 bits of +0, with kWideName there when its text is of 16-bit characters (any above 255), the next entry at +4 and
+// the text from +8, of 8-bit characters otherwise. With some 100,000 names a chain is long, and each step on it is a wait
+// for memory. Entries are never removed, so where a name was found is kept.
+constexpr uint32_t kNameEntries = 0x833F1E88u;  // FName::Names: the pointers to the entries, how many
+constexpr uint32_t kWideName = 0x02000000u;
+
+inline int32_t NameNumber(const uint8_t* base, uint32_t entry) { return int32_t(GuestU32(base, entry) << 7) >> 7; }
+
+// For logs: the text of the name with this number, at most 63 characters of it.
+inline std::string NameText(const uint8_t* base, uint32_t number) {
+  std::string text;
+  const uint32_t names = GuestU32(base, kNameEntries);
+  if (!names || number >= GuestU32(base, kNameEntries + 4)) return text;
+  const uint32_t entry = GuestU32(base, names + 4 * number);
+  if (!entry) return text;
+  const bool wide = (GuestU32(base, entry) & kWideName) != 0;
+  for (uint32_t i = 0; i < 63; ++i) {
+    const uint32_t c = wide ? GuestU16(base, entry + 8 + i * 2) : base[entry + 8 + i];
+    if (!c) break;
+    text += c < 128 ? char(c) : '?';
+  }
+  return text;
+}
+
 class NameLookup {
  public:
   struct Tables {
@@ -105,20 +129,21 @@ class NameLookup {
         name[length] = 0;
       }
     }
+    // [sub_827A1420]. The few names with other characters than ASCII's go another way in the game's code.
     uint32_t hash = 0;
     for (uint32_t i = 0; i < length; ++i) {
-      const uint32_t c = Capital(name[i]);
+      if (name[i] >= 128) return kAskTheGame;
+      const uint32_t c = name[i] - 97u < 26 ? name[i] - 32u : name[i];
       hash = (hash >> 8) ^ GuestU32(base, t.checksum + ((hash ^ c) & 0xFF) * 4);
-      hash = (hash >> 8) ^ GuestU32(base, t.checksum + ((hash ^ (c >> 8)) & 0xFF) * 4);
     }
     std::atomic<uint64_t>& known = known_[(hash ^ (hash >> 15)) & (kKnown - 1)];
     const uint64_t k = known.load(std::memory_order_relaxed);
-    if (uint32_t(k >> 32) == hash && uint32_t(k) && Same(base, name, uint32_t(k) + 16)) {
+    if (uint32_t(k >> 32) == hash && uint32_t(k) && Same(base, name, uint32_t(k) + 8)) {
       entry = uint32_t(k);
       return kFound;
     }
-    for (uint32_t e = GuestU32(base, t.chains + (hash & 0xFFF) * 4); e; e = GuestU32(base, e + 12)) {
-      if (!Same(base, name, e + 16)) continue;
+    for (uint32_t e = GuestU32(base, t.chains + (hash & 0xFFF) * 4); e; e = GuestU32(base, e + 4)) {
+      if ((GuestU32(base, e) & kWideName) || !Same(base, name, e + 8)) continue;
       known.store(uint64_t(hash) << 32 | e, std::memory_order_relaxed);
       entry = e;
       return kFound;
@@ -128,20 +153,12 @@ class NameLookup {
 
   static constexpr uint32_t kLongest = 127, kKnown = 1u << 14, kByText = 1u << 12;
   // The read-only constants of the program (from the start of the image to its code).
-  static constexpr uint32_t kConstants = 0x82000000u, kConstantsSize = 0x00210000u;
+  static constexpr uint32_t kConstants = 0x82000000u, kConstantsSize = 0x002B0000u;
 
-  // [sub_82210000]
-  static uint32_t Capital(uint32_t c) {
-    if (c == 156) return 140;
-    if (c == 255) return 159;
-    if (c == 208 || c == 223 || c == 240 || c == 247) return c;
-    if ((c >= 97 && c <= 122) || (c > 223 && c < 255)) return c - 32;
-    return c;
-  }
-  // [sub_82AC3790]: equal but for A to Z
+  // [sub_82D50D70]: equal but for A to Z
   static bool Same(const uint8_t* base, const uint16_t* name, uint32_t text) {
-    for (;; ++name, text += 2) {
-      uint32_t a = *name, b = GuestU16(base, text);
+    for (;; ++name, ++text) {
+      uint32_t a = *name, b = base[text];
       if (a - 65 < 26) a += 32;
       if (b - 65 < 26) b += 32;
       if (a != b) return false;

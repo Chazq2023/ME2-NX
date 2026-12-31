@@ -1,7 +1,7 @@
 // ME1-NX (2026-12-31): how much of a lamp was visible, for its lens flare, when the GPU's answer is late.
 //
 // For culling, an occlusion query without an answer counts as "visible": it can only cost a draw. A lens flare
-// (sub_82714FA8, sub_82714120) takes the count itself: brightness = pixels / (screen * 1 % of its size), at most 1. There
+// (sub_82864CF8, sub_828F1B80; ME1: sub_82714FA8, sub_82714120) takes the count itself: brightness = pixels / (screen * 1 % of its size), at most 1. There
 // "visible" is a flare at full strength: in the Citadel, whose frames are longer than 33 ms on the GPU, blue streaks
 // flashed over the walls whenever an answer was late. So a flare keeps the last count the GPU gave for it, and one that
 // never had a count, or not for a while, starts dark: its answer is there a frame later.

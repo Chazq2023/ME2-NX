@@ -10,6 +10,42 @@ def mask32(mb,me):
     a=0xffffffff>>mb; b=(0xffffffff<<(31-me))&0xffffffff
     return a&b if mb<=me else a|b
 class Halt(Exception): pass
+# The vector instructions (Mass Effect 2's bones are hand-written vector code) by their text in the listing, a register as
+# four 32-bit words. Sums across a register are added up as the recompiled code does.
+import os,sys
+TEXT={}
+def text_of(fn,pc):
+    if pc not in TEXT:
+        sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)),'..','..'))
+        import me2nx_listing_index
+        for a,t in me2nx_listing_index.load()[fn]: TEXT[a]=t
+    return TEXT[pc]
+F1=lambda x: struct.unpack('>f',struct.pack('>I',x))[0]
+W1=lambda x: struct.unpack('>I',struct.pack('>f',x))[0]
+def vector(t,V,g,mem):
+    name,_,rest=t.partition(' '); o=rest.split(','); n=lambda i: int(o[i]); r=lambda i: V[int(o[i][1:])]; d=int(o[0][1:])
+    name=name.replace('128','') if name not in('vpermwi128','vrlimi128','vupkd3d128') else name
+    fl=lambda i: [F1(x) for x in r(i)]; sg=lambda x: struct.unpack('>f',struct.pack('>f',x))[0]
+    if name in('lvx','lvxl','stvx','stvxl'):
+        ra=int(o[1][1:]); at=((g[ra] if ra else 0)+g[int(o[2][1:])])&0xfffffff0
+        if name[0]=='l': V[d]=[mem.load(at+4*i,4) for i in range(4)]
+        else: [mem.store(at+4*i,4,V[d][i]) for i in range(4)]
+    elif name=='vaddfp': V[d]=[W1(sg(a+b)) for a,b in zip(fl(1),fl(2))]
+    elif name=='vsubfp': V[d]=[W1(sg(a-b)) for a,b in zip(fl(1),fl(2))]
+    elif name=='vmulfp': V[d]=[W1(sg(a*b)) for a,b in zip(fl(1),fl(2))]
+    elif name=='vmsum4fp': m=[sg(a*b) for a,b in zip(fl(1),fl(2))]; V[d]=[W1(sg(sg(m[0]+m[1])+sg(m[2]+m[3])))]*4
+    elif name=='vmrghw': a,b=r(1),r(2); V[d]=[a[0],b[0],a[1],b[1]]
+    elif name=='vmrglw': a,b=r(1),r(2); V[d]=[a[2],b[2],a[3],b[3]]
+    elif name=='vor': V[d]=[a|b for a,b in zip(r(1),r(2))]
+    elif name=='vsel': V[d]=[(a&~c&0xffffffff)|(b&c) for a,b,c in zip(r(1),r(2),r(3))]
+    elif name=='vsldoi': V[d]=(r(1)+r(2))[n(3)//4:n(3)//4+4]; assert n(3)%4==0
+    elif name=='vspltw': V[d]=[r(1)[n(2)]]*4
+    elif name=='vspltisw': V[d]=[n(1)&0xffffffff]*4
+    elif name=='vpermwi128': b=r(1); V[d]=[b[(n(2)>>(6-2*i))&3] for i in range(4)]
+    elif name=='vrlimi128': b=r(1); V[d]=[b[(i+n(3))&3] if n(2)&(8>>i) else V[d][i] for i in range(4)]
+    elif name=='vupkd3d128' and n(2)==4:   # two 16-bit numbers: 3 + n / 2^22 each, 0, 1
+        w=r(1)[3]; k=lambda x: W1(3.0+s(x,16)/4194304.0); V[d]=[k(w>>16),k(w&0xffff),0,0x3f800000]
+    else: raise Halt('vector: '+t)
 def run(img,fn,args,mem,limit=4000,fargs=(),calls=None,regs=None):
     g=regs if regs is not None else [0]*32; f=[0.0]*32; cr=[0]*32; ctr=0; lr=0xDEAD0000; ca=0
     if regs is None: g[1]=0x70010000; g[13]=0x70020000
@@ -24,8 +60,7 @@ def run(img,fn,args,mem,limit=4000,fargs=(),calls=None,regs=None):
     def fb(v): return struct.unpack('>Q',struct.pack('>d',v))[0]
     def bf(v): return struct.unpack('>d',struct.pack('>Q',v&M))[0]
     raw={}  # fprs that hold integer bits
-    v={}    # vector registers: four floats
-    f32=lambda x: struct.unpack('>f',struct.pack('>f',x))[0]
+    V={}    # vector registers
     for _ in range(limit):
         w=img.word(pc); op=w>>26; rt=(w>>21)&31; ra=(w>>16)&31; rb=(w>>11)&31; d=s(w&0xffff,16); ui=w&0xffff; nx=pc+4
         ea=((g[ra] if ra else 0)+d)&0xffffffff
@@ -49,14 +84,18 @@ def run(img,fn,args,mem,limit=4000,fargs=(),calls=None,regs=None):
         elif op in(34,35):
             g[rt]=mem.load(ea,1)
             if op==35: g[ra]=ea
-        elif op==40: g[rt]=mem.load(ea,2)
+        elif op in(40,41):
+            g[rt]=mem.load(ea,2)
+            if op==41: g[ra]=ea
         elif op==42: g[rt]=s(mem.load(ea,2),16)&M
         elif op==36: mem.store(ea,4,g[rt])
         elif op==37: mem.store(ea,4,g[rt]); g[ra]=ea
         elif op in(38,39):
             mem.store(ea,1,g[rt])
             if op==39: g[ra]=ea
-        elif op==44: mem.store(ea,2,g[rt])
+        elif op in(44,45):
+            mem.store(ea,2,g[rt])
+            if op==45: g[ra]=ea
         elif op==48: f[rt]=struct.unpack('>f',struct.pack('>I',mem.load(ea,4)))[0]; raw.pop(rt,0)
         elif op==50: v=mem.load(ea,8); raw[rt]=v; f[rt]=bf(v)
         elif op==52: mem.store(ea,4,struct.unpack('>I',struct.pack('>f',f[rt]))[0])
@@ -117,6 +156,7 @@ def run(img,fn,args,mem,limit=4000,fargs=(),calls=None,regs=None):
             elif xo==10: r=A+B; ca=r>>64; g[rt]=r&M; res=g[rt]
             elif xo==202: r=A+ca; ca=r>>64; g[rt]=r&M; res=g[rt]
             elif xo==104: g[rt]=(-A)&M; res=g[rt]
+            elif xo==75: g[rt]=((s(A,32)*s(B,32))>>32)&M; res=g[rt]
             elif xo==235: g[rt]=(s(A,32)*s(B,32))&M; res=g[rt]
             elif xo==459: g[rt]=(A&0xffffffff)//(B&0xffffffff); res=g[rt]
             elif xo==491: q=abs(s(A,32))//abs(s(B,32)); g[rt]=(q if (s(A,32)<0)==(s(B,32)<0) else -q)&M; res=g[rt]
@@ -139,9 +179,7 @@ def run(img,fn,args,mem,limit=4000,fargs=(),calls=None,regs=None):
             elif xo==954: g[ra]=s(SS,8)&M; res=g[ra]
             elif xo==0: cmpset(rt>>2,s(A,64 if rt&1 else 32),s(B,64 if rt&1 else 32)); rc=0
             elif xo==32: k=M if rt&1 else 0xffffffff; cmpset(rt>>2,A&k,B&k); rc=0
-            elif xo==231:   # stvx
-                at=((A if ra else 0)+B)&0xfffffff0; rc=0
-                for i in range(4): mem.store(at+4*i,4,struct.unpack('>I',struct.pack('>f',v[rt][i]))[0])
+            elif xo in(103,359,231,487): vector(text_of(fn,pc),V,g,mem); rc=0
             elif xo in(23,87,279,21): g[rt]=mem.load(((A if ra else 0)+B)&0xffffffff,{23:4,87:1,279:2,21:8}[xo]); rc=0
             elif xo in(151,215,407,149): mem.store(((A if ra else 0)+B)&0xffffffff,{151:4,215:1,407:2,149:8}[xo],SS); rc=0
             elif xo==535: f[rt]=struct.unpack('>f',struct.pack('>I',mem.load(((A if ra else 0)+B)&0xffffffff,4)))[0]; raw.pop(rt,0); rc=0
@@ -185,13 +223,7 @@ def run(img,fn,args,mem,limit=4000,fargs=(),calls=None,regs=None):
             elif op==63 and xo in(0,32): cmpset(rt>>2,f[ra],f[rb]); pc=nx; continue
             else: raise Halt('fp %d/%d at %08X'%(op,xo,pc))
             f[rt]=sg(r) if op==59 else r; raw.pop(rt,0)
-        elif op==4 and w&0x7F3==0xC3:   # lvx128
-            at=((g[ra] if ra else 0)+g[rb])&0xfffffff0; v[rt|((w>>2)&3)<<5]=[struct.unpack('>f',struct.pack('>I',mem.load(at+4*i,4)))[0] for i in range(4)]
-        elif op==4 and w&0x7FF in(140,396):   # vmrghw, vmrglw
-            k=0 if w&0x7FF==140 else 2; v[rt]=[v[ra][k],v[rb][k],v[ra][k+1],v[rb][k+1]]
-        elif op==5 and w&0x3D0==0x1D0:   # vmsum4fp128, added up as the recompiled code does
-            a=v[ra|((w>>5)&1)<<5|((w>>10)&1)<<6]; b=v[rb|(w&3)<<5]; m=[f32(x*y) for x,y in zip(a,b)]
-            v[rt|((w>>2)&3)<<5]=[f32(f32(m[0]+m[1])+f32(m[2]+m[3]))]*4
+        elif op in(4,5,6): vector(text_of(fn,pc),V,g,mem)
         elif op==3:   # twi: a trap (a division by zero, for one) that must not go off
             a=s(g[ra],32); b=s(w&0xffff,16); ua=g[ra]&0xffffffff; ub=b&0xffffffff
             if (rt&16 and a<b) or (rt&8 and a>b) or (rt&4 and a==b) or (rt&2 and ua<ub) or (rt&1 and ua>ub): raise Halt('trap at %08X'%pc)

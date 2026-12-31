@@ -1,6 +1,6 @@
 // ME1-NX (2026-12-30): where the time of a frame of the game's own thread goes, and how much of the frame is left.
 //
-// One pass of the engine's loop (FEngineLoop::Tick, sub_82215080) is a frame of that thread. It must end within 33.3 ms
+// One pass of the engine's loop (FEngineLoop::Tick, sub_828559E0) is a frame of that thread. It must end within 33.3 ms
 // for 30 fps. Two parts of it can take less today and the rest tomorrow, and the game gives each a fixed time, whatever
 // else the frame has to do: loading the next areas (5 ms, 3 more while a map is prepared, 20 more when that is urgent)
 // and deleting what the last garbage collection found (2 ms). Left() is what the others leave them (me2nx_tick.cpp).

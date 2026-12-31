@@ -95,7 +95,7 @@ bool Set(bool on, bool detailed, std::string& error) {
     g_detailed = detailed;
 #if REX_PLATFORM_SWITCH
     // The game's own thread, the engine's drawing and the renderer's: which of them a slow frame waits for changes.
-    rex::cvar::SetFlagByName("switch_profile_stacks_always", "X82216EF0,X8239D820,renut render thread");
+    rex::cvar::SetFlagByName("switch_profile_stacks_always", "X82857148,X827BD330,renut render thread");
     RexSwitchPerfRecordStacks(detailed);
 #endif
     REXLOG_INFO("[me2nx] the stacks of the game's thread: {}", detailed ? "recorded from here, logs/rex" : "no longer recorded");

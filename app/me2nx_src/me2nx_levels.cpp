@@ -1,9 +1,9 @@
 // ME1-NX (2026-12-31): areas that come and go.
 //
-// UWorld::UpdateLevelStreaming (sub_823A0268) looks every frame at the areas ("levels") a map is made of: which the
+// UWorld::UpdateLevelStreaming (sub_8259A000) looks every frame at the areas ("levels") a map is made of: which the
 // player's place and the scripts want, which not any more. One that is not wanted is put on a list, and a garbage
 // collection takes it out of memory: 15 to 25 ms, in a frame that has 33. While any is on the list, no other is loaded
-// ahead (only one that has to be seen at once), so the collection is run in the same frame (sub_823A18C8). The Xbox 360
+// ahead (only one that has to be seen at once), so the collection is run in the same frame (sub_8259B188). The Xbox 360
 // had the memory for one of them or the other.
 //
 // On the Presidium that was every two seconds of a fight (run 26): two areas of ~2,250 and ~3,150 objects took turns, each
@@ -13,8 +13,7 @@
 // latest, TimeBetweenPurgingPendingKillObjects), and the others are loaded meanwhile. The engine has both already: areas
 // stay on the list while others are being loaded, and one that is wanted again is taken off it, still loaded.
 //
-// What was changed in an area (a crate opened, someone dead) is written down when it is collected (sub_8239F8D0) and when
-// the game is saved (sub_82970510), which looks at all areas still loaded, those on the list too.
+// ME2-NX (2026-12-31): Mass Effect 2's functions are the same but for the fields' places. (On the Presidium, below, is ME1.)
 #include <bit>
 #include <cstdint>
 #include <string>
@@ -26,6 +25,7 @@
 #include <rex/ppc.h>
 
 #include "me2nx_logging.h"
+#include "me2nx_object_names.h"
 #include "me2nx_tick.h"
 
 REXCVAR_DEFINE_BOOL(me2nx_keep_levels, true, "ME2/CPU",
@@ -33,34 +33,24 @@ REXCVAR_DEFINE_BOOL(me2nx_keep_levels, true, "ME2/CPU",
                     "for it; off = a collection for each, as the game does")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
-REX_EXTERN(__imp__sub_823A18C8);  // collects when areas are to go
-REX_EXTERN(__imp__sub_82811340);  // GlobalMemoryStatus(MEMORYSTATUS*)
+REX_EXTERN(__imp__sub_8259B188);  // collects when areas are to go
+REX_EXTERN(__imp__sub_82C37060);  // GlobalMemoryStatus(MEMORYSTATUS*)
 
 namespace {
 
 constexpr uint32_t kRoom = 64u << 20;  // bytes; the game itself collects before it loads with less than 40 MB free
 
-// AWorldInfo, ULevelStreaming (sub_823A1550 has all of them)
-constexpr uint32_t kStreamingLevels = 668, kTimeSeconds = 740;
+// AWorldInfo, ULevelStreaming (sub_8259ADF8 has all of them)
+constexpr uint32_t kStreamingLevels = 704, kTimeSeconds = 776;
 constexpr uint32_t kPackageName = 60, kLoadedLevel = 68, kFlags = 96;
-constexpr uint32_t kAskedFor = 0x40000000u, kToGo = 0x20000000u;
-constexpr uint32_t kNames = 0x82EC2608u;  // FName::Names: pointers to entries, the text at + 16
+constexpr uint32_t kAskedFor = 0x04000000u, kToGo = 0x02000000u;
 
 uint32_t Load(const uint8_t* base, uint32_t va) {
   return __builtin_bswap32(*reinterpret_cast<const uint32_t*>(base + va));
 }
 void Store(uint8_t* base, uint32_t va, uint32_t v) { *reinterpret_cast<uint32_t*>(base + va) = __builtin_bswap32(v); }
 
-std::string Name(const uint8_t* base, uint32_t name) {
-  const uint32_t names = Load(base, kNames), entry = names ? Load(base, names + 4 * Load(base, name)) : 0;
-  std::string text;
-  for (uint32_t at = entry + 16; entry && text.size() < 64; at += 2) {
-    const uint16_t c = __builtin_bswap16(*reinterpret_cast<const uint16_t*>(base + at));
-    if (!c) break;
-    text += c < 128 ? char(c) : '?';
-  }
-  return text;
-}
+std::string Name(const uint8_t* base, uint32_t name) { return me2nx::NameText(base, name); }
 
 // What the console has free, as the game asks for it. Leaves r3 to r12 changed.
 uint32_t FreeMemory(PPCContext& ctx, uint8_t* base) {
@@ -68,7 +58,7 @@ uint32_t FreeMemory(PPCContext& ctx, uint8_t* base) {
   Store(base, frame, stack);
   ctx.r1.u64 = frame;
   ctx.r3.u64 = status;
-  __imp__sub_82811340(ctx, base);
+  __imp__sub_82C37060(ctx, base);
   ctx.r1.u64 = stack;
   return Load(base, status + 12);  // dwAvailPhys
 }
@@ -105,9 +95,9 @@ void Tell(const uint8_t* base, uint32_t info, uint32_t free) {
 
 }  // namespace
 
-// void (UWorld*, UBOOL* to_go, UBOOL* being_loaded, UBOOL* wanted_at_once, UBOOL* forced) [sub_823A18C8]: collects, and
+// void (UWorld*, UBOOL* to_go, UBOOL* being_loaded, UBOOL* wanted_at_once, UBOOL* forced) [sub_8259B188]: collects, and
 // takes `to_go` and `forced` back, when there are areas to go and none is being loaded.
-REX_HOOK_RAW(sub_823A18C8) {
+REX_HOOK_RAW(sub_8259B188) {
   const uint32_t world = ctx.r3.u32, to_go = ctx.r4.u32, loading = ctx.r5.u32, wanted = ctx.r6.u32, forced = ctx.r7.u32;
   static const bool keep = REXCVAR_GET(me2nx_keep_levels);
   const bool tell = me2nx::logging::On();
@@ -115,7 +105,7 @@ REX_HOOK_RAW(sub_823A18C8) {
   const uint32_t info = level && Load(base, level + 64) ? Load(base, Load(base, level + 60)) : 0;
   const bool going = Load(base, to_go) != 0;
   if (!info || !me2nx::tick::Inside(&ctx) || !(tell || (keep && going))) {
-    __imp__sub_823A18C8(ctx, base);
+    __imp__sub_8259B188(ctx, base);
     return;
   }
   const uint32_t free = FreeMemory(ctx, base);
@@ -129,5 +119,5 @@ REX_HOOK_RAW(sub_823A18C8) {
   }
   g_kept.now = false;
   ctx.r3.u64 = world, ctx.r4.u64 = to_go, ctx.r5.u64 = loading, ctx.r6.u64 = wanted, ctx.r7.u64 = forced;
-  __imp__sub_823A18C8(ctx, base);
+  __imp__sub_8259B188(ctx, base);
 }
