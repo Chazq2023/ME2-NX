@@ -1,8 +1,8 @@
 <div align="center">
 
-# ME1-NX
+# ME2-NX
 
-### BioWare's *Mass Effect* (Xbox 360), statically recompiled for the Nintendo Switch
+### BioWare's *Mass Effect 2* (Xbox 360), statically recompiled for the Nintendo Switch
 
 **[What it is](#what-it-is)** · **[Status](#status)** · **[Editions](#supported-editions)** ·
 **[What you need](#what-you-need)** · **[Build](#building-step-by-step)** · **[Install](#installing-on-the-switch)** ·
@@ -16,7 +16,7 @@
 > [!IMPORTANT]
 > **We do not supply the game, and there is no download of it here.** This repository holds only the port's own code.
 > Every file that comes from the game (its data, the code translated from its program, its converted shaders and the
-> finished `me2.nro`) is made **on your own computer from your own legally obtained Xbox 360 copy** of *Mass Effect*.
+> finished `me2.nro`) is made **on your own computer from your own legally obtained Xbox 360 copy** of *Mass Effect 2*.
 > You extract your own game files; nobody can send them to you, and none may ever be added to this repository or attached
 > to a release.
 
@@ -26,37 +26,20 @@
   [ReXGlue](https://github.com/rexglue/rexglue-sdk) code generator and compiled for the Switch's ARM CPU. No emulator runs
   while you play: the Xbox 360 kernel, file system, audio and input come from the SDK's runtime.
 - **A Direct3D-level renderer on deko3d.** *Renut* hooks the game's own Direct3D calls and draws them with deko3d, the
-  Switch's native graphics API. The game's 30,000 shaders are converted ahead of time on your computer (Xenos microcode →
+  Switch's native graphics API. The game's 36,000 shaders are converted ahead of time on your computer (Xenos microcode →
   SPIR-V → GLSL → DKSH) and read into memory before the game starts, so that none is compiled while you play.
 - **Switch-specific work:** FSR 1 upscaling with sharpening, FXAA, dynamic resolution, an in-game options menu, an audio
-  boost, Switch user saves and the 4th CPU core through a HOME-menu forwarder, both DLC packs, Unreal's garbage
-  collection spread over all the CPU cores (it was a stutter every 30 seconds), and saves written in the background.
-- **The third port of its family**, after [DAO-NX](https://github.com/Chazq2023/DAO-NX) (*Dragon Age: Origins*) and
-  [DAO2-NX](https://github.com/Chazq2023/DAO2-NX) (*Dragon Age II*), whose renderer, runtime and build chain it uses.
+  boost, Switch user saves and the 4th CPU core through a HOME-menu forwarder, both discs as one game (no disc change),
+  all eight DLC packs, and saves written in the background.
+- **The fourth port of its family**, after [DAO-NX](https://github.com/Chazq2023/DAO-NX) (*Dragon Age: Origins*),
+  [DAO2-NX](https://github.com/Chazq2023/DAO2-NX) (*Dragon Age II*) and [ME1-NX](https://github.com/Chazq2023/ME1-NX) (*Mass
+  Effect*), whose renderer, runtime and build chain it uses.
 
 ## Status
 
 > [!WARNING]
-> **Early work in progress.** On a real Switch the game starts, plays and saves: the films, the main menu, character
-> creation, the first mission (Eden Prime) and the arrival at the Citadel. Things to know:
-> - **Only the first hours have been played.** Nobody has finished the game on it yet; the rest of the campaign, docked play
->   and long sessions are untested.
-> - **Close to a locked 30 fps, not all the way.** In the measured tests (handheld, 540p upscaled to 720p, CPU 1326 / GPU
->   537 MHz, the [clock profile](#clock-profile)) the heaviest fights on Eden Prime ran at 29 to 30 fps. The Citadel is the
->   heaviest place so far: it runs far better since v0.1.1, but fights there can still dip. Single frames take longer now
->   and then, and saving or opening some menus pauses the game for a moment. **These figures are from a build with a
->   recorded profile ([step 8](#8-for-smooth-fights-a-recorded-profile-recommended)); earlier builds without one fell to about
->   20 fps there.**
-> - **The first start is not complete.** The game makes a few of its shaders itself while it runs, so no disc has them:
->   until you have added them ([step 7](#7-after-the-first-start-the-games-own-shaders-once)), films are black and some
->   menus and text are missing.
-> - **Known picture faults:** the ripple rings around the legs in water, and a blue glow around some lamps, are brighter
->   than they should be.
-> - **The DLC** (Bring Down the Sky, Pinnacle Station, from your own downloaded packages) is found and opened by the game;
->   its missions have not been played yet.
-> - **It is built on a Mac.** The build has only been run on one Intel Mac with macOS 15. Apple Silicon, Linux and Windows
->   are untested.
-> - **The on-screen button prompts are still the Xbox ones**, and there is no online play or marketplace.
+> **Not playable yet.** The port is being built up from ME1-NX's; it has not run on a Switch so far. What is done and what
+> comes next is in [docs/plan.md](docs/plan.md).
 
 ## Supported editions
 
@@ -64,35 +47,36 @@
 
 | Disc (media ID) | `default.xex` | Status |
 | :--- | :---: | :--- |
-| `38575660` (title `4D5307E8`) | 0.0.0.21 | ✅ built and played on a real Switch |
+| Disc 1: `6EE5A52F` (title `454108CE`) | 0.0.0.1 | 🛠 what the port is built with |
+| Disc 2: `027D8AAF` (title `454108CE`) | 0.0.0.1 | 🛠 what the port is built with |
 | Other media IDs | | ❔ untested: other program builds, likely not working |
 | PC, PS3, Legendary Edition | | ❌ different program and data |
 
 </div>
 
-No title update is used. `python3 tools/extract_iso.py assets/game_root/default.xex --info` tells you your disc's media ID
-after step 2.
+No title update is used. `python3 tools/extract_iso.py assets/game_root/default.xex --info` tells you disc 1's
+media ID after step 2.
 
 ## What you need
 
 **Your game files** (you provide all of them, from your own copies):
 
-- *Mass Effect* for Xbox 360 as a disc image (`.iso`), media ID `38575660`.
+- *Mass Effect 2* for Xbox 360: both discs as images (`.iso`), media IDs `6EE5A52F` and `027D8AAF`.
 - Optional, for the **DLC**: the packages you downloaded on your Xbox 360
-  (`Content/0000000000000000/4D5307E8/00000002/` on its drive).
+  (`Content/0000000000000000/454108CE/00000002/` on its drive).
 
 **A computer** (the tested setup):
 
-- An **Intel Mac**, macOS 15, 16 GB of RAM, about **30 GB free**.
+- An **Intel Mac**, macOS 15, 16 GB of RAM, about **45 GB free**.
 - Xcode Command Line Tools, Python 3.10 or newer, git, [Homebrew](https://brew.sh) (for `zstd`).
 
-**A Switch** that runs homebrew with **Atmosphère**, and an SD card with about 8 GB free. Recommended:
+**A Switch** that runs homebrew with **Atmosphère**, and an SD card with about 16 GB free (11 GB without the DLC). Recommended:
 [sys-clk](https://github.com/retronx-team/sys-clk) (or a fork of it) for the clock profile, and an installer for homebrew
 NSPs (with sigpatches) for the forwarder.
 
 ### What the releases contain
 
-[Releases](../../releases) hold the **source code**, the **HOME-menu forwarder** (`ME1-NX-forwarder.nsp`) and the **sys-clk
+[Releases](../../releases) hold the **source code**, the **HOME-menu forwarder** (`ME2-NX-forwarder.nsp`) and the **sys-clk
 clock profile** (`sys-clk-config.ini`). None of them contains anything from the game: the forwarder is only a small loader
 that starts `sdmc:/switch/me2-nx/me2.nro`. **There is no `me2.nro` and there are no shader files to download**: you build
 those from your own game as described below.
@@ -100,11 +84,11 @@ those from your own game as described below.
 ## Building, step by step
 
 Everything below runs in Terminal, from the repository folder unless it says otherwise. The commands assume this layout,
-with the toolchain in a folder next to the repository (the same one DAO-NX and DAO2-NX use):
+with the toolchain in a folder next to the repository (the same one ME1-NX, DAO-NX and DAO2-NX use):
 
 ```text
 some-folder/
-  ├── ME1-NX/       ← this repository
+  ├── ME2-NX/       ← this repository
   └── toolchain/    ← created in step 0 (or set ME2NX_TOOLCHAIN to put it elsewhere)
 ```
 
@@ -138,15 +122,16 @@ Then get the source, still in `some-folder/`, and check the setup (`env.sh` prin
 names what is missing otherwise):
 
 ```sh
-git clone https://github.com/Chazq2023/ME1-NX.git
-cd ME1-NX
+git clone https://github.com/Chazq2023/ME2-NX.git
+cd ME2-NX
 . tools/mac/env.sh
 ```
 
 ### The quick way: one command
 
 ```sh
-bash tools/mac/build_all.sh --disc "/path/to/Mass Effect.iso" \
+bash tools/mac/build_all.sh --disc1 "/path/to/Mass Effect 2 Disc 1.iso" \
+                            --disc2 "/path/to/Mass Effect 2 Disc 2.iso" \
                             --dlc "/path/to/folder/with/DLC packages"   # --dlc is optional
 ```
 
@@ -156,7 +141,7 @@ laptop, about an hour and a half of it for the shaders. `bash tools/mac/progress
 shaders and the NRO are.
 
 - `--dlc` takes a folder with the DLC packages you downloaded on your Xbox 360, in any subfolders.
-- The script stops if your disc is not the tested one.
+- The script stops if your discs are not the tested ones.
 - It can be stopped and run again: finished steps are skipped. After a `git pull`, run it again to update your build.
   `--dry-run` shows what it would do; `--jobs 4` uses less RAM; `--help` lists everything.
 
@@ -175,11 +160,11 @@ python3 tools/fetch_app_thirdparty.py    # the renderer's libraries (Vulkan head
 
 #### 2. Your game
 
-Extract your disc into `assets/game_root` (this folder is ignored by git):
+Extract both discs into `assets/game_root` (this folder is ignored by git). What is on both is compared and kept once:
 
 ```sh
-python3 tools/extract_iso.py "/path/to/Mass Effect.iso"
-python3 tools/extract_iso.py assets/game_root/default.xex --info    # should name media ID 38575660
+python3 tools/me2nx_extract_discs.py "/path/to/Mass Effect 2 Disc 1.iso" "/path/to/Mass Effect 2 Disc 2.iso"
+python3 tools/extract_iso.py assets/game_root/default.xex --info    # should name media ID 6EE5A52F
 ```
 
 #### 3. The code generator, and the game's code as C++
@@ -195,8 +180,8 @@ bash tools/mac/codegen.sh                # ~15 minutes: default.xex -> app/gener
 python3 tools/me2nx_dlc_store.py "/path/to/folder/with/DLC packages" --keep-loose
 ```
 
-It unpacks both DLC packages, writes the small header file the game reads for each, and packs each one into a single file:
-**`out/dlc_sd/switch/me2-nx/me2/`**, 6 files and 500 MB. `--keep-loose` keeps the unpacked files for the next step: the DLC
+It unpacks the DLC packages, writes the small header file the game reads for each, and packs each one into a single file:
+**`out/dlc_sd/switch/me2-nx/me2/`**, 24 files and 5 GB for all eight. `--keep-loose` keeps the unpacked files for the next step: the DLC
 have shaders of their own.
 
 #### 5. The game's shaders
@@ -205,7 +190,7 @@ have shaders of their own.
 . tools/mac/env.sh                       # puts the toolchain's Python (with xxhash) first
 python3 tools/me2nx_extract_shaders.py --dlc out/dlc_sd/switch/me2-nx/me2.loose    # without the DLC: leave out --dlc ...
 bash tools/mac/build_deko_tools.sh       # XenosRecomp, SPIRV-Cross and uam for this Mac
-bash tools/mac/build_shaders.sh          # ~1.5 hours: convert, optimise and precompile 30,000 shaders
+bash tools/mac/build_shaders.sh          # ~1.5 hours: convert, optimise and precompile 36,000 shaders
 ```
 
 The output is in `app/out/renut_switch_release/`: the shader table compiled into the NRO, and in `sd/` the files that go
@@ -222,7 +207,7 @@ Each compiler job needs 1–2 GB of RAM: lower their number with `JOBS=4` on a s
 
 #### 7. After the first start: the game's own shaders (once)
 
-*Mass Effect* compiles a few of its shaders itself while it runs: those of its films, its menus and its text. They cannot be
+*Mass Effect 2* compiles a few of its shaders itself while it runs: those of its films, its menus and its text. They cannot be
 extracted from the disc. The port saves each one it meets to `sdmc:/switch/me2-nx/shader_capture/`, and until they are in
 the build those parts stay black or missing. So start the game once, let it run to its main menu (and a little further, if
 you like), then, with the SD card in your Mac:
@@ -249,7 +234,7 @@ game. Then, with the card in your Mac:
 
 ```sh
 bash tools/mac/pgo_merge.sh "/Volumes/<SD>/switch/me2-nx/pgo"
-bash tools/mac/build_all.sh --disc "/path/to/Mass Effect.iso"   # or: PGO=use DEV=0 bash tools/mac/build_switch.sh
+bash tools/mac/build_all.sh   # or: PGO=use DEV=0 bash tools/mac/build_switch.sh
 ```
 
 `build_all.sh` uses the profile from then on. Copy the new `me2.nro` onto the card; the `pgo/` folder there can be deleted.
@@ -264,7 +249,7 @@ sdmc:/switch/me2-nx/
   ├── deko3d_glsl.bin       ← out/sd/switch/me2-nx/ (step 6)
   ├── deko3d_shaders.bin    ← out/sd/switch/me2-nx/ (step 6)
   ├── game_root/            ← assets/game_root, WITHOUT its $SystemUpdate folder (step 2)
-  ├── me1/                  ← (optional) the DLC store (step 4); saves and user data also go here
+  ├── me2/                  ← (optional) the DLC store (step 4); saves and user data also go here
   └── me2.toml              ← (optional) settings: the in-game options menu writes it
 ```
 
@@ -277,7 +262,7 @@ rsync -rt --modify-window=2 --exclude '._*' out/release_sd/ "/Volumes/<SD>/"
 dot_clean -m "/Volumes/<SD>/switch/me2-nx"   # removes the ._ files macOS leaves on FAT cards
 ```
 
-The first copy takes a while (7 GB); after an update, the same command copies only the files that changed.
+The first copy takes a while (10 GB, 15 with the DLC); after an update, the same command copies only the files that changed.
 
 **If you built step by step:**
 
@@ -290,7 +275,7 @@ dot_clean -m "/Volumes/<SD>/switch/me2-nx"   # removes the ._ files macOS leaves
 ```
 
 `cp` and `rsync` add to folders that are already on the card; do not drag folders in Finder, whose "Replace" deletes the
-folder already there (with your saves in `me1/`). The largest file is 250 MB, so a FAT32 card is fine.
+folder already there (with your saves in `me2/`). No file is over 4 GB, so a FAT32 card is fine.
 
 ### Starting the game
 
@@ -307,7 +292,7 @@ At every start a short preparation screen reads the shaders into memory. The gam
 ### The forwarder
 
 A forwarder is a small HOME-menu title that starts `sdmc:/switch/me2-nx/me2.nro` with full memory and all four CPU cores.
-**Download** `ME1-NX-forwarder.nsp` from the [releases](../../releases) and install it with your NSP installer (it needs
+**Download** `ME2-NX-forwarder.nsp` from the [releases](../../releases) and install it with your NSP installer (it needs
 sigpatches, like any homebrew NSP). It contains no game files and works with the `me2.nro` you built, as long as that sits
 at `sdmc:/switch/me2-nx/me2.nro`.
 
@@ -322,12 +307,12 @@ or commit them.
 python3 -m pip install --only-binary=:all: cryptography
 git clone https://github.com/Skywalker25/Forwarder-Mod.git forwarder/loader
 git -C forwarder/loader checkout 9853bd9
-python3 forwarder/build_forwarder.py --nro sdmc:/switch/me2-nx/me2.nro --icon forwarder/icon_me1.jpg \
-  --title ME1-NX --author ME1-NX --version 1.0.0 --tid 014D45314E580000 --save-mb 64 --journal-mb 32 \
-  --keys /path/to/your/prod.keys --out out/forwarder --file-name ME1-NX
+python3 forwarder/build_forwarder.py --nro sdmc:/switch/me2-nx/me2.nro --icon forwarder/icon_me2nx.jpg \
+  --title ME2-NX --author ME2-NX --version 1.0.0 --tid 014D45324E580000 --save-mb 64 --journal-mb 32 \
+  --keys /path/to/your/prod.keys --out out/forwarder --file-name ME2-NX
 ```
 
-Keep the title ID `014D45314E580000`: the game moves the saves into the console's save data only under it, and the clock
+Keep the title ID `014D45324E580000`: the game moves the saves into the console's save data only under it, and the clock
 profile is for it.
 </details>
 
@@ -340,10 +325,10 @@ The clocks the port is tuned for (all from the console's own clock table):
 | **Handheld** (540p → 720p with FSR) | 1326 MHz | 537 MHz | 1600 MHz |
 | **Docked** (720p → 1080p with FSR) | 1785 MHz | 768 MHz | 1600 MHz |
 
-The handheld row is what the test sessions ran with; docked play has not been measured. The original sys-clk holds the
+They are ME1-NX's profile; neither row has been measured with *Mass Effect 2* yet. The original sys-clk holds the
 handheld GPU at 460 MHz at most, its forks allow 537. Turning on **dynamic resolution** in the options helps at any clock.
 
-With [sys-clk](https://github.com/retronx-team/sys-clk) (or a fork of it) installed, add the `[014D45314E580000]` section of
+With [sys-clk](https://github.com/retronx-team/sys-clk) (or a fork of it) installed, add the `[014D45324E580000]` section of
 [`config/sys-clk/config.ini`](config/sys-clk/config.ini) (`sys-clk-config.ini` in the release) to
 `sdmc:/config/sys-clk/config.ini`, keeping the sections already there, or copy the file there if you have none. The clocks
 are then set whenever the game is started from the forwarder, follow docking, and go back to normal when it exits. Started
@@ -359,7 +344,7 @@ To have A and B by position too, put `input_p1_a = "B"` and `input_p1_b = "A"` i
 | :--- | :--- | --- | :--- | :--- |
 | **A** (right) / **B** (bottom) | A / B | | **L** / **R** | LB / RB |
 | **Y** (left) / **X** (top) | X / Y | | **ZL** / **ZR** | LT / RT |
-| **+** / **−** | Start / Back | | **L + R + −** | ME1-NX options |
+| **+** / **−** | Start / Back | | **L + R + −** | ME2-NX options |
 
 **L + R + −** opens the port's own options at any time: shadow quality, the render resolution for handheld and TV (upscaled
 with FSR), FXAA on or off, dynamic resolution (down to 480p handheld / 540p docked when a scene is heavy), an **audio boost**
@@ -395,14 +380,14 @@ No. It is homebrew: you need a console running Atmosphère. The forwarder also n
 <details>
 <summary><b>Can I use the PC, PS3 or Legendary Edition files?</b></summary>
 
-No. ME1-NX is the Xbox 360 program, and it needs the Xbox 360 disc. Other versions have different program code and data.
+No. ME2-NX is the Xbox 360 program, and it needs the Xbox 360 discs. Other versions have different program code and data.
 </details>
 
 <details>
 <summary><b>Can I continue my Xbox 360 save?</b></summary>
 
 An Xbox 360 save is an STFS package: `python3 tools/stfs_extract.py <package> <folder>` unpacks it. Saves are found in
-`sdmc:/switch/me2-nx/me2/<profile>/4D5307E8/00000001/` (the game creates that folder at its first save; with the forwarder
+`sdmc:/switch/me2-nx/me2/<profile>/454108CE/00000001/` (the game creates that folder at its first save; with the forwarder
 they live in the Switch user's save data). This has not been tried with a console save yet.
 </details>
 
@@ -416,13 +401,13 @@ Any Switch that runs Atmosphère should work. Docked mode renders at a higher re
 
 | Problem | What to do |
 | :--- | :--- |
-| `me1 env: missing ...` | A toolchain part is not where `tools/mac/env.sh` looks: see step 0, or set `ME2NX_TOOLCHAIN` / `ME2NX_LLVM`. |
+| `me2nx env: missing ...` | A toolchain part is not where `tools/mac/env.sh` looks: see step 0, or set `ME2NX_TOOLCHAIN` / `ME2NX_LLVM`. |
 | C++ headers not found (`<atomic>`, `<cstddef>`) when building on the Mac | Some Command Line Tools installs have a stray `/Library/Developer/CommandLineTools/usr/include/c++/v1` holding only `__cxx_version`: remove that folder (`sudo`), or set `ME2NX_MACOS_SDK` to an SDK of your Command Line Tools. |
 | `sdk/thirdparty incomplete` | Run `python3 tools/fetch_thirdparty.py` (step 1). |
 | The game closes at start, or says it needs more memory | Start it with full memory (through a game title or the forwarder), not from the album. |
 | Films are black but can be heard, or menus have no text | Expected at the first start: do [step 7](#7-after-the-first-start-the-games-own-shaders-once). |
 | Black or missing graphics in the game | The shader files must come from the same build as `me2.nro` (step 6 copies them together). Then step 7 again. |
-| A DLC is missing in the game | Check that `sdmc:/switch/me2-nx/me2/0000000000000000/4D5307E8/` holds both `00000002/` and `Headers/00000002/`. |
+| A DLC is missing in the game | Check that `sdmc:/switch/me2-nx/me2/0000000000000000/454108CE/` holds both `00000002/` and `Headers/00000002/`. |
 | Anything else | Turn on **Logging** in the options (**L + R + −**, then Save), make it happen again, turn it off, and open an issue with the newest file from `sdmc:/switch/me2-nx/logs/` and your disc's media ID. After a crash, add `logs/rex/rex_crash.log`, which is always written. |
 
 ## Contributing
@@ -439,11 +424,12 @@ How the port works, and what was found out about the game, is in [docs/plan.md](
 
 ## Credits
 
-ME1-NX is built on **[DAO2-NX](https://github.com/Chazq2023/DAO2-NX)** (*Dragon Age II*) and
+ME2-NX is built on **[ME1-NX](https://github.com/Chazq2023/ME1-NX)** (*Mass Effect*),
+**[DAO2-NX](https://github.com/Chazq2023/DAO2-NX)** (*Dragon Age II*) and
 **[DAO-NX](https://github.com/Chazq2023/DAO-NX)** (*Dragon Age: Origins*), and through them on
-**[Lazarus](https://github.com/VibePorter/Lazarus)** by VibePorter (*Mass Effect 2*, Xbox 360 → Switch): their SDK, renderer,
-tools and build chain, retargeted to Mass Effect. Lazarus in turn stands on mgr-nx-deko, sa2-nx, banjo-nx, reNut,
-masseffect-nx, nfsmw-nx and many more; their licenses and the exact parts each contributed are in
+**[Lazarus](https://github.com/VibePorter/Lazarus)** by VibePorter (*Mass Effect 2*, Xbox 360 → Switch): their SDK,
+renderer, tools and build chain, retargeted to this game's program. Lazarus in turn stands on mgr-nx-deko, sa2-nx,
+banjo-nx, reNut, masseffect-nx, nfsmw-nx and many more; their licenses and the exact parts each contributed are in
 **[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)** and **[UPSTREAM_SA2_NOTICES.md](UPSTREAM_SA2_NOTICES.md)**.
 
 - **[SvR2007-NX](https://github.com/seaman-271/SvR2007-NX)** by seaman-271 and **[Mgrr-nx](https://github.com/Spawnn-7/Mgrr-nx)**
@@ -460,8 +446,8 @@ masseffect-nx, nfsmw-nx and many more; their licenses and the exact parts each c
 
 ## Legal
 
-ME1-NX is an unofficial fan project, not affiliated with or endorsed by BioWare, Electronic Arts, Microsoft or Nintendo.
-*Mass Effect* is a trademark of EA International (Studio and Publishing) Ltd. No game files, code translated from the game,
+ME2-NX is an unofficial fan project, not affiliated with or endorsed by BioWare, Electronic Arts, Microsoft or Nintendo.
+*Mass Effect* and *Mass Effect 2* are trademarks of EA International (Studio and Publishing) Ltd. No game files, code translated from the game,
 converted shaders or built NROs are distributed here: you need your own legally obtained copy of the game and build
 everything from it yourself. The port's own code is GPL-3.0 ([LICENSE](LICENSE)); the SDK is BSD-3-Clause, and the
 third-party parts keep their licenses ([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
