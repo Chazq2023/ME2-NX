@@ -3,6 +3,7 @@
 # GLSL optimiser (tools/deko3d_glsl_opt.py) and the variants the game draws with compiled here, not on the console.
 #
 #   bash tools/mac/package_shaders.sh          (build_shaders.sh runs it as its last steps; alone: again over its GLSL)
+#   RESUME=1 bash tools/mac/package_shaders.sh          (step 4 was stopped: go on with its variants, then step 5)
 #
 # Run 29 (2026-12-29): neither this port's shader build nor the ME2 package step it came from ran deko3d_glsl_opt.py:
 # the console compiled SPIRV-Cross's GLSL as it is. Its passes rewrite forms uam compiles badly into ones with the same
@@ -32,9 +33,11 @@ LOG=$W/package.log
 LISTS=$W/pipeline_lists
 [ -d "$W/deko/glsl" ] || { echo "no $W/deko/glsl: bash tools/mac/build_shaders.sh"; exit 1; }
 [ -f app/out/renut_switch/shader_cache_switch.cpp ] || { echo "no shader table: bash tools/mac/build_shaders.sh"; exit 1; }
-: > "$LOG"
+RESUME=${RESUME:-0}
+[ "$RESUME" = 1 ] || : > "$LOG"
 step() { echo "[$(date +%H:%M:%S)] package step $1 of 5: $2" | tee -a "$LOG"; }
 
+if [ "$RESUME" != 1 ]; then
 step 1 "the GLSL optimiser"
 PASSES=$(python3 -c "import sys; sys.path.insert(0, 'tools'); import deko3d_glsl_opt as o; \
 print(','.join(n for n, _ in o.PASSES if n not in ('scale1', 'fragscale', 'nullps')))")
@@ -92,6 +95,10 @@ target.parent.mkdir(parents=True, exist_ok=True)
 target.write_bytes(out)
 print(f'{target.name}: {len(warm)} default variants, {len(out) / 1048576:.1f} MB')
 EOF
+else
+  [ -f "$ALL" ] || { echo "no $ALL to go on with: without RESUME=1"; exit 1; }
+  step 4 "the DKSH cache, going on"
+fi
 list_args=()
 for l in "$LISTS"/*.bin; do [ -f "$l" ] && list_args+=(--list "$l"); done
 [ ${#list_args[@]} -gt 0 ] ||
@@ -99,8 +106,9 @@ for l in "$LISTS"/*.bin; do [ -f "$l" ] && list_args+=(--list "$l"); done
 # ME1-NX (2026-12-30): --every-shader instead of DAO-NX's --all-pairs: 227 vertex shaders with 29,908 pixel shaders are
 # 6.8 million pairs, and what one stage's code takes from the other is only which interpolators it uses
 # (every_shader_pipelines in deko3d_variant_cache.py). --no-ab: without the variants of the settings that are only
-# compared, each of which would double the file.
-python3 tools/deko3d_variant_cache.py ${list_args[@]+"${list_args[@]}"} --every-shader --no-ab --glsl "$W/deko/glsl_opt" \
+# compared, each of which would double the file. ME2-NX (2026-12-31): --containers: a vertex shader only for the pixel
+# shaders it can be drawn with. What is compiled is saved every 20,000 variants, for RESUME=1.
+python3 tools/deko3d_variant_cache.py ${list_args[@]+"${list_args[@]}"} --every-shader --containers "$W/containers" --no-ab --glsl "$W/deko/glsl_opt" \
   --out "$ALL" --merge "$ALL" --jobs "$JOBS" > "$W/variants.log" 2>&1 ||
   { tail -20 "$W/variants.log"; exit 1; }
 grep -v '^ *[0-9]*/[0-9]*$' "$W/variants.log" | sed -u 's/^/  /' | tee -a "$LOG"

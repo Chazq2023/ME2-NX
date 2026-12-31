@@ -52,6 +52,7 @@ if [ "$n" -gt 0 ]; then
   PASSES=$(python3 -c "import sys; sys.path.insert(0, 'tools'); import deko3d_glsl_opt as o; \
 print(','.join(n for n, _ in o.PASSES if n not in ('scale1', 'fragscale', 'nullps')))")
   python3 tools/deko3d_glsl_opt.py --in "$A/deko/glsl" --out "$A/deko/glsl_opt" --passes "$PASSES" --jobs "$JOBS" | tail -1 | tee -a "$LOG"
+  cp "$A"/containers/*.bin "$W/containers/"
   cp "$A"/deko/glsl/*.glsl "$W/deko/glsl/"
   cp "$A"/deko/glsl_opt/*.glsl "$W/deko/glsl_opt/"
   python3 tools/shader_table_add.py --into "$REL/shader_cache_switch.cpp" --new "$A/xenos/shader_cache.cpp" | tee -a "$LOG"
@@ -63,7 +64,7 @@ fi
 say "3 of 3: the variants that are missing"
 lists=()
 for l in "$W"/pipeline_lists/*.bin; do [ -f "$l" ] && lists+=(--list "$l"); done
-python3 tools/deko3d_variant_cache.py ${lists[@]+"${lists[@]}"} --every-shader --no-ab --glsl "$W/deko/glsl_opt" \
+python3 tools/deko3d_variant_cache.py ${lists[@]+"${lists[@]}"} --every-shader --containers "$W/containers" --no-ab --glsl "$W/deko/glsl_opt" \
   --out "$REL/deko3d_shaders_all.bin" --merge "$REL/deko3d_shaders_all.bin" --jobs "$JOBS" > "$A/variants.log" 2>&1 ||
   { tail -20 "$A/variants.log"; exit 1; }
 grep -v '^ *[0-9]*/[0-9]*$' "$A/variants.log" | tee -a "$LOG"

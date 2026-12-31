@@ -349,7 +349,31 @@ def all_pairs_pipelines(glsl_dir):
     return out
 
 
-def every_shader_pipelines(glsl_dir, alphas=(8,)):
+# The interpolators as XenosRecomp numbers them (shader_recompiler.cpp INTERPOLATORS): (D3DDECLUSAGE, index) -> location.
+INTERPOLATOR_LOCATIONS = {u: i for i, u in enumerate(
+    [(5, i) for i in range(16)] + [(10, i) for i in range(6)] + [(3, 0), (3, 1), (3, 2), (6, 0), (7, 0)])}
+
+
+def declared_interpolators(path):
+    """The locations of the interpolators a shader container (0x102A11xx) declares: a vertex shader's outputs, a pixel
+    shader's inputs. XenosRecomp's shader.h has the layout. None for one with a kind this table does not know."""
+    b = open(path, 'rb').read()
+
+    def word(at):
+        return struct.unpack_from('>I', b, at)[0]
+    shader = word(24)
+    at = shader + 36 + 4 * (word(shader + 24) + word(shader + 28)) if b[3] & 1 else shader + 32
+    mask = 0
+    for i in range((word(shader + 20) >> 5) & 31):
+        value = word(at + 4 * i)
+        location = INTERPOLATOR_LOCATIONS.get(((value >> 4) & 15, value & 15))
+        if location is None:
+            return None
+        mask |= 1 << location
+    return mask
+
+
+def every_shader_pipelines(glsl_dir, alphas=(8,), containers=None):
     """ME1-NX (2026-12-30): what --all-pairs is for, for a game with 30,000 pixel shaders, whose 6.8 million pairs can
     not be walked. A stage's text depends on the other stage only through the locations the pixel shader reads (the
     vertex shader's 905) and the ones the vertex shader leaves at zero (the pixel shader's 906), so one shader of each
@@ -357,7 +381,13 @@ def every_shader_pipelines(glsl_dir, alphas=(8,)):
     exponent adjusts read at run time), which draws until the specialised one is there, and the specialised one of
     nearly every draw: no alpha test (903 = 8, `alphas`) and no exponent adjust (913 = 1). The other test functions, the
     bools and what else a draw asks for come from the pipeline lists (--list). 913 is given in every spec, so main()
-    does not double them."""
+    does not double them.
+
+    ME2-NX (2026-12-31): with `containers` (the folder of the shaders' containers) a vertex shader is only made for the
+    pixel shaders it can be drawn with: those whose interpolators it declares itself. Mass Effect 2 has 767 vertex
+    shaders and 332 kinds of pixel shader, 255,000 variants of which 41,000 are left. All 336 pairs of known shaders in
+    the recorded pipeline lists of Mass Effect, the same engine, keep to it. A pair that does not would be compiled on
+    the console."""
     names = os.listdir(glsl_dir)
     none = '0' * 16
 
@@ -368,11 +398,23 @@ def every_shader_pipelines(glsl_dir, alphas=(8,)):
     reads = {p: location_mask(t, LOC_IN_RE) for p, t in ps.items()}
     zeros = {v: vs_zero_mask(t) for v, t in vs.items()}
     out = []
-    readers = {}
+    declared = {}
+    if containers:
+        files = {n[:-4].upper(): os.path.join(containers, n) for n in os.listdir(containers) if n.endswith('.bin')}
+        for kind, shaders in (('vs', vs), ('ps', ps)):
+            for h in shaders:
+                path = files.get(f'{kind}_{h}'.upper())
+                declared[kind, h] = declared_interpolators(path) if path else None  # None: drawn with any
+    readers = {}  # (what it reads, what it declares) -> a pixel shader that does
     for p, mask in reads.items():
-        readers.setdefault(mask, p)
+        readers.setdefault((mask, declared.get(('ps', p))), p)
     for v in vs:
-        for p in list(readers.values()) + [none]:
+        outs = declared.get(('vs', v))
+        fitting = {}  # one for each mask it reads
+        for (mask, needs), p in readers.items():
+            if outs is None or needs is None or not needs & ~outs or not mask & ~outs:
+                fitting.setdefault(mask, p)
+        for p in list(fitting.values()) + [none]:
             out.append(((v, p), {FLAG_TESS: 0, FLAG_GS: 0, FLAG_DEPTH_WRITES: 1, 913: 0}))
         out.append(((v, none), {FLAG_TESS: 0, FLAG_GS: 1, FLAG_DEPTH_WRITES: 1, 913: 0}))
     writers = {}
@@ -412,6 +454,12 @@ def main():
     ap.add_argument('--every-shader', action='store_true',
                     help='also the usual variants of every shader in --glsl, whatever it is drawn with (see '
                          'every_shader_pipelines): --all-pairs for a game with tens of thousands of shaders')
+    ap.add_argument('--containers', default=None,
+                    help="with --every-shader: the folder of the shaders' containers; a vertex shader is then only made "
+                         'for the pixel shaders whose interpolators it has')
+    ap.add_argument('--save-every', type=int, default=20000,
+                    help='write --out after each so many variants too, so that a run that is stopped goes on from there '
+                         '(with --merge the same file); 0: only at the end')
     ap.add_argument('--no-ab', action='store_true',
                     help='leave out the variants of the settings a run does not have on unless it compares them (907 = 0, '
                          '908 = 0, 910 = 1, 911 = 1)')
@@ -470,7 +518,7 @@ def main():
         print(f'deko3d_variant_cache: --all-pairs: {len(pairs)} generic pipelines')
         pipelines += pairs
     if a.every_shader:
-        usual = every_shader_pipelines(a.glsl)
+        usual = every_shader_pipelines(a.glsl, containers=a.containers)
         print(f'deko3d_variant_cache: --every-shader: {len(usual)} pipelines')
         pipelines += usual
     if not pipelines:
@@ -538,6 +586,17 @@ def main():
     print(f'deko3d_variant_cache: {lines} pipelines, {len(todo)} stage variants ({len(work)} to compile, '
           f'{len(todo) - len(work)} in the merged cache), {missing} stages without GLSL')
     failed = 0
+
+    def save():
+        out = bytearray(b'BDKC' + struct.pack('<I', 1) + TAG)
+        for key in sorted(entries):
+            out += struct.pack('<QI', key, len(entries[key])) + entries[key]
+        os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
+        with open(a.out + '.tmp', 'wb') as f:
+            f.write(out)
+        os.replace(a.out + '.tmp', a.out)
+        return len(out)
+
     with concurrent.futures.ThreadPoolExecutor(a.jobs) as ex:
         for i, (key, dksh, err) in enumerate(ex.map(compile_one, work)):
             if dksh is None:
@@ -548,15 +607,12 @@ def main():
                 entries[key] = dksh
             if (i + 1) % 200 == 0:
                 print(f'  {i + 1}/{len(work)}', flush=True)
+            if a.save_every and (i + 1) % a.save_every == 0:
+                save()
     if a.prune:
         entries = {k: v for k, v in entries.items() if k in todo}
-    out = bytearray(b'BDKC' + struct.pack('<I', 1) + TAG)
-    for key in sorted(entries):
-        out += struct.pack('<QI', key, len(entries[key])) + entries[key]
-    os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
-    open(a.out + '.tmp', 'wb').write(out)
-    os.replace(a.out + '.tmp', a.out)
-    print(f'deko3d_variant_cache: {len(entries)} variants, {len(out) >> 10} KB -> {a.out} ({failed} failed)')
+    size = save()
+    print(f'deko3d_variant_cache: {len(entries)} variants, {size >> 10} KB -> {a.out} ({failed} failed)')
 
 
 if __name__ == '__main__':
