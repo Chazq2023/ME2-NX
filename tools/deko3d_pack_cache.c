@@ -7,9 +7,12 @@
  * to 47 ms) in play, 30 s of reading for one level load. Each is compressed by itself against a dictionary trained on
  * a sample of them (about 4:1), and equal ones are stored once, so any of them is unpacked alone in some microseconds.
  *
- * The file (little-endian): "BDKZ", u32 version 1, the cache's 16-byte compiler tag, u32 count, u32 dictionary bytes,
+ * ME2-NX (2026-12-31), version 2: a variant's size is counted in units of 256 bytes, which every DKSH is a multiple of:
+ * 955 of Mass Effect 2's 164,457 variants have 64 KB and more (up to 126), too many for 16 bits of bytes.
+ *
+ * The file (little-endian): "BDKZ", u32 version 2, the cache's 16-byte compiler tag, u32 count, u32 dictionary bytes,
  * u64 data bytes, u32 data offset, u32 the largest variant; the dictionary; at the next multiple of 16 the entries by
- * ascending key (u64 key, u32 offset in the data, u16 compressed bytes, u16 bytes); at the data offset the zstd frames.
+ * ascending key (u64 key, u32 offset in the data, u16 compressed bytes, u16 bytes / 256); at the data offset the zstd frames.
  * Every variant is unpacked again and compared before the file is written.
  */
 #include <pthread.h>
@@ -21,10 +24,10 @@
 #include <zdict.h>
 #include <zstd.h>
 
-enum { kDictBytes = 256 << 10, kLevel = 19 };
+enum { kDictBytes = 256 << 10, kLevel = 19, kUnit = 256, kLargest = 1 << 20 };
 #define DKSH_MAGIC 0x48534B44u
 
-typedef struct { uint64_t key; uint32_t offset; uint16_t packed, size; } Entry;
+typedef struct { uint64_t key; uint32_t offset; uint16_t packed, units; } Entry;
 typedef struct { uint64_t key, hash; const uint8_t *data; uint32_t size, blob; } Record;
 typedef struct { const uint8_t *data; uint32_t size, packed; uint8_t *out; uint64_t offset; } Blob;
 
@@ -60,11 +63,12 @@ static void *pack(void *arg) {
   ZSTD_CCtx_setParameter(c, ZSTD_c_dictIDFlag, 0);
   ZSTD_CCtx_loadDictionary(c, g_dict, g_dict_size);
   ZSTD_DCtx_loadDictionary(d, g_dict, g_dict_size);
-  uint8_t out[1 << 17], back[1 << 16];
+  const size_t room = ZSTD_compressBound(kLargest);
+  uint8_t *out = malloc(room), *back = malloc(kLargest);
   for (uint32_t i = (uint32_t)(uintptr_t)arg; i < g_blobs; i += g_threads) {
     Blob *b = &g_blob[i];
-    const size_t n = ZSTD_compress2(c, out, sizeof(out), b->data, b->size);
-    if (ZSTD_isError(n) || n > 0xFFFF || ZSTD_decompressDCtx(d, back, sizeof(back), out, n) != b->size ||
+    const size_t n = ZSTD_compress2(c, out, room, b->data, b->size);
+    if (ZSTD_isError(n) || n > 0xFFFF || ZSTD_decompressDCtx(d, back, kLargest, out, n) != b->size ||
         memcmp(back, b->data, b->size) != 0) {
       __atomic_store_n(&g_failed, 1, __ATOMIC_RELAXED);
       break;
@@ -73,6 +77,8 @@ static void *pack(void *arg) {
     b->out = malloc(n);
     memcpy(b->out, out, n);
   }
+  free(out);
+  free(back);
   ZSTD_freeCCtx(c);
   ZSTD_freeDCtx(d);
   return NULL;
@@ -103,14 +109,14 @@ int main(int argc, char **argv) {
     memcpy(&r.key, in + at, 8);
     memcpy(&r.size, in + at + 8, 4);
     memcpy(&magic, in + at + 12, 4);
-    if (r.size < 64 || r.size > 0xFFFF || at + 12 + r.size > length || magic != DKSH_MAGIC) break;
+    if (r.size < 64 || r.size > kLargest || r.size % kUnit || at + 12 + r.size > length || magic != DKSH_MAGIC) break;
     r.data = in + at + 12;
     if (count == room) g_rec = realloc(g_rec, (room *= 2) * sizeof(Record));
     if (r.size > largest) largest = r.size;
     g_rec[count++] = r;
     at += 12 + r.size;
   }
-  if (at != length || !count) return fail("a record that cannot be packed (unfinished, or 64 KB and more)");
+  if (at != length || !count) return fail("a record that cannot be packed (unfinished, over 1 MB, or no multiple of 256 bytes)");
   for (uint32_t i = 0; i < count; ++i) g_rec[i].hash = fnv1a64(g_rec[i].data, g_rec[i].size);
   qsort(g_rec, count, sizeof(Record), by_key);
   for (uint32_t i = 1; i < count; ++i)
@@ -136,7 +142,7 @@ int main(int argc, char **argv) {
   // The dictionary, from variants spread evenly over all of them (100 times its size, as zstd recommends).
   const size_t cap = (size_t)kDictBytes * 100;
   const uint32_t step = (uint32_t)(unique_bytes / cap) + 1;
-  uint8_t *samples = malloc(cap + 0x10000);
+  uint8_t *samples = malloc(cap + kLargest);
   size_t *sizes = malloc(g_blobs * sizeof(size_t)), total = 0;
   unsigned n = 0;
   for (uint32_t i = 0; i < g_blobs && total < cap; i += step) {
@@ -150,7 +156,7 @@ int main(int argc, char **argv) {
   pthread_t threads[32];
   for (uint32_t t = 0; t < g_threads; ++t) pthread_create(&threads[t], NULL, pack, (void *)(uintptr_t)t);
   for (uint32_t t = 0; t < g_threads; ++t) pthread_join(threads[t], NULL);
-  if (g_failed) return fail("a variant did not come back as it went in");
+  if (g_failed) return fail("a variant did not come back as it went in, or takes 64 KB compressed");
 
   uint64_t data = 0;
   for (uint32_t i = 0; i < g_blobs; ++i) { g_blob[i].offset = data; data += g_blob[i].packed; }
@@ -158,7 +164,7 @@ int main(int argc, char **argv) {
   const uint32_t entries_at = (48 + (uint32_t)g_dict_size + 15) & ~15u;
   const uint32_t data_at = (entries_at + count * (uint32_t)sizeof(Entry) + 63) & ~63u;
   uint8_t *head = calloc(1, data_at);
-  const uint32_t version = 1, dict = (uint32_t)g_dict_size;
+  const uint32_t version = 2, dict = (uint32_t)g_dict_size;
   memcpy(head, "BDKZ", 4);
   memcpy(head + 4, &version, 4);
   memcpy(head + 8, in + 8, 16);
@@ -170,7 +176,7 @@ int main(int argc, char **argv) {
   memcpy(head + 48, g_dict, g_dict_size);
   for (uint32_t i = 0; i < count; ++i) {
     const Blob *b = &g_blob[g_rec[i].blob];
-    const Entry e = {g_rec[i].key, (uint32_t)b->offset, (uint16_t)b->packed, (uint16_t)b->size};
+    const Entry e = {g_rec[i].key, (uint32_t)b->offset, (uint16_t)b->packed, (uint16_t)(b->size / kUnit)};
     memcpy(head + entries_at + i * sizeof(Entry), &e, sizeof(e));
   }
   f = fopen(argv[2], "wb");

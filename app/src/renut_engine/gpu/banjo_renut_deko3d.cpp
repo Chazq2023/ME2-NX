@@ -218,6 +218,9 @@ thread_local PrefetchBlock t_prefetch;
 // into memory behind the preparation screen, and a lookup unpacks its variant from there. Until then (the renderer's
 // first pipelines), or without the memory, a lookup reads its one compressed record from the file. What the pack lacks
 // is compiled here and kept in deko3d_shaders_new.bin, a DKSH cache as before.
+// ME2-NX (2026-12-31), version 2: sizes in units of 256 bytes (every DKSH is a multiple of it): 955 of Mass Effect 2's
+// 164,457 variants have 64 KB and more.
+constexpr uint32_t kPackUnit = 256;
 struct PackHeader {
   char magic[4];  // "BDKZ"
   uint32_t version;
@@ -229,7 +232,8 @@ struct PackHeader {
 struct PackVariant {
   uint64_t key;
   uint32_t offset;
-  uint16_t packed, size;
+  uint16_t packed, units;
+  uint32_t size() const { return uint32_t(units) * kPackUnit; }
 };
 static_assert(sizeof(PackHeader) == 48 && sizeof(PackVariant) == 16);
 
@@ -266,8 +270,8 @@ bool OpenShaderPack(const std::string &path) {
   std::fseek(f, 0, SEEK_END);
   const uint64_t length = uint64_t(std::ftell(f));
   const uint64_t table_at = (sizeof(h) + uint64_t(h.dictSize) + 15) & ~uint64_t(15);
-  bool ok = h.version == 1 && std::memcmp(h.tag, kCacheTag, sizeof(kCacheTag)) == 0 && h.dictSize && h.count &&
-            h.count < (1u << 24) && h.largest <= 0xFFFF && length == h.dataOffset + h.dataSize &&
+  bool ok = h.version == 2 && std::memcmp(h.tag, kCacheTag, sizeof(kCacheTag)) == 0 && h.dictSize && h.count &&
+            h.count < (1u << 24) && h.largest <= (1u << 20) && length == h.dataOffset + h.dataSize &&
             table_at + uint64_t(h.count) * sizeof(PackVariant) <= h.dataOffset;
   std::vector<uint8_t> dict;
   if (ok) {
@@ -279,7 +283,7 @@ bool OpenShaderPack(const std::string &path) {
   }
   for (uint32_t i = 0; ok && i < h.count; ++i) {
     const PackVariant &v = p.variants[i];
-    ok = uint64_t(v.offset) + v.packed <= h.dataSize && v.size >= 64 && v.size <= h.largest &&
+    ok = uint64_t(v.offset) + v.packed <= h.dataSize && v.units && v.size() <= h.largest &&
          (!i || p.variants[i - 1].key < v.key);
   }
   if (ok)
@@ -329,9 +333,9 @@ bool UnpackVariant(uint64_t key, std::vector<uint8_t> &dksh) {
   };
   thread_local Context context;
   uint32_t magic = 0;
-  dksh.resize(it->size);
+  dksh.resize(it->size());
   if (!from || !context.dctx ||
-      ZSTD_decompress_usingDDict(context.dctx, dksh.data(), dksh.size(), from, it->packed, p.dict) != it->size ||
+      ZSTD_decompress_usingDDict(context.dctx, dksh.data(), dksh.size(), from, it->packed, p.dict) != it->size() ||
       (std::memcpy(&magic, dksh.data(), sizeof(magic)), magic != kDkshMagic)) {
     if (p.failed.fetch_add(1, std::memory_order_relaxed) < 8)
       REXLOG_WARN("[deko3d] shader pack: variant {:016X} could not be unpacked; compiled again", key);
