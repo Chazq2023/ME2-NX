@@ -80,17 +80,23 @@ Handheld at 1326 / 537 MHz; the GPU has 21 to 26 ms of work in the slow places, 
 | :--- | :--- | :--- |
 | 3 | without link-time optimisation | 25.4, 27.8, 28.2 frames a second |
 | 6 | with it; shadow volumes in native code | 23.8, 28.5, 27.1 |
+| 7 | no sleep inside Umbra; the first try with its late answers | 25.8, 28.9 |
 
 What run 6's stack samples ("Logging": Full, `tools/stack_tree.py`) say about its slow places (2027-01-01):
 
 - **The drawing thread slept 2 to 6 ms of each frame.** Umbra tells the engine when it has nothing to do but wait for
   answers, and the engine calls `Sleep(0)`. The console goes on at once; here a thread of that priority sleeps 0.1 ms. Left
   out inside Umbra.
-- **Late answers drew what is behind walls.** Umbra wants the GPU's answers in the same frame. 30 to 46 a frame came too late
-  and were "visible", while 97 of 100 answers that came were "hidden"; a group of ten is then asked for one by one, late
-  again. Now each object's last answers are kept, and a late one is "hidden" when the object was hidden eight times in a row
-  and the camera has not jumped (`me2nx_umbra_history`; `tools/tests/umbra_history` has the rules and a model). Something
-  that comes into view can be a frame late, two at most.
+- **Late answers drew what is behind walls.** Umbra wants the GPU's answers in the same frame; here every one comes after
+  Umbra has gone on, and was "visible". Umbra asks about hidden objects in each frame, but only about a ninth of the
+  visible ones: with "visible" for an answer nothing was ever hidden in the main picture (run 7: 41 questions a frame for
+  some 360 objects, `[occlusion]`: "late (visible) 41.0"). A first try (run 7) kept each object's last answers and
+  waited for eight "hidden" in a row; asked every ninth frame, no object ever got there. Now a late answer is written
+  into Umbra's own memory before it goes through the scene again (`me2nx_umbra_history.h`, `sub_82DE8DF8`), so Umbra asks
+  about that object in each frame from then on, and after three "hidden" in a row late answers are "hidden". What comes
+  into view is a frame late, two at most. `tools/tests/umbra_history` has the rules and a model of Umbra's schedule.
+- **The mirror in the floor** goes through the room once more: 14.5 of the 39 ms. While frames with such a picture take more
+  than 31.5 ms it is drawn in every second frame (`me2nx_capture_half_rate`, `me2nx_capture_rate.h`, `[captures]`).
 
 ## Looking into a problem
 

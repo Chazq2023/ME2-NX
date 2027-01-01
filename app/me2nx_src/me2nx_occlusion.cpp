@@ -301,15 +301,12 @@ constexpr int64_t kShortWaitUs = 500;
 
 me2nx::OcclusionHistory g_history;  // the scene's objects; UE3's rendering thread only
 
-// Umbra's question of the read that runs now: its objects.
-struct UmbraObjects {
-  uint32_t object[10];
-  uint32_t count = 0;
-};
-me2nx::UmbraHistory g_umbra;                              // UE3's rendering thread only
-thread_local const UmbraObjects* t_umbra = nullptr;       // set around Umbra's own reads
-thread_local uint32_t t_in_umbra = 0;                     // inside Umbra's walk through the scene
-std::atomic<uint64_t> st_umbra_cuts{0}, st_umbra_naps{0};  // camera jumps; sleeps left out
+me2nx::UmbraHistory g_umbra;                                       // UE3's rendering thread only
+thread_local const me2nx::UmbraHistory::Question* t_umbra = nullptr;  // Umbra's question of the read that runs now
+thread_local uint32_t t_in_umbra = 0;                              // inside Umbra's walk through the scene
+std::atomic<uint64_t> st_umbra_cuts{0}, st_umbra_naps{0};          // camera jumps; sleeps left out
+std::atomic<uint64_t> st_umbra_told[5];     // late answers written into its memory, by UmbraHistory::Now; 4: the object was gone
+std::atomic<uint64_t> st_umbra_found[3];    // its own counts: objects drawn, questions answered hidden, questions asked
 
 thread_local uint32_t t_object = 0;    // the object (its component) the waiting read asks about, 0 = not said
 thread_local uint32_t t_flares = 0;    // the view whose lens flares' lights are read, 0 = none
@@ -508,10 +505,8 @@ Reply Answer(uint32_t query) {
         }
         if (object)
           g_history.Answered(object, frame, seq, sum != 0, EarlierAnswer);
-        // A group that is visible says nothing about each of its objects: Umbra asks for them alone next.
-        if (t_umbra && (!sum || t_umbra->count == 1))
-          for (uint32_t i = 0; i < t_umbra->count; ++i)
-            g_umbra.Answered(t_umbra->object[i], issued, sum != 0, EarlierAnswer);
+        if (t_umbra)
+          g_umbra.Answered(*t_umbra, issued, seq, sum != 0);
         if (wait == 0)
           ClearNoResult(query);
         if (QuerySlot* slot = FindQuerySlot(query, false))
@@ -521,14 +516,13 @@ Reply Answer(uint32_t query) {
       }
     }
     // Not written yet. Umbra asks when it has nothing else to do: hidden, when all of the question's objects were. Otherwise
-    // as any reader: "no result yet" once (Umbra then draws the colour of what it has found so far), and then visible.
+    // as any reader: "no result yet" once (Umbra then draws the colour of what it has found so far), and then visible. The
+    // answer itself goes into Umbra's memory a frame later (sub_82DE8DF8).
     if (t_umbra && t_umbra->count) {
+      g_umbra.Late(*t_umbra, issued, seq);
       bool hidden = true;
       for (uint32_t i = 0; hidden && i < t_umbra->count; ++i)
-        hidden = g_umbra.Hidden(t_umbra->object[i], frame, EarlierAnswer);
-      if (hidden || t_umbra->count == 1)
-        for (uint32_t i = 0; i < t_umbra->count; ++i)
-          g_umbra.Late(t_umbra->object[i], issued, seq);
+        hidden = g_umbra.Hidden(t_umbra->object[i].id, frame);
       if (hidden) {
         ClearNoResult(query);
         st_late_age[age_slot].fetch_add(1, std::memory_order_relaxed);
@@ -669,7 +663,8 @@ void Report() {
               "written, {} not yet, {} none; waited {} times, {:.1f} ms; {:.1f} a frame asked again in the same frame; "
               "{} issues inside a recorded command buffer (not answered from the GPU); lens flares a frame: {:.1f} "
               "measured, {:.1f} late (their last count), {:.1f} not measured yet; Umbra: {} camera jumps, {:.1f} sleeps a "
-              "frame left out",
+              "frame left out; a frame it drew {:.1f} objects and asked {:.1f} questions, {:.1f} answered hidden; late answers "
+              "written into its memory: {:.1f} visible, {:.1f} hidden, {:.1f} hidden for long, {:.1f} of a visible group, {:.1f} gone",
               double(now - prev) / 1e6, frames, per_frame(begun), per_frame(draws), per_frame(reads),
               per_frame(outcome_total[kGpuVisible]), per_frame(outcome_total[kGpuHidden]),
               answered ? 100.0 * double(outcome_total[kGpuHidden]) / double(answered) : 0.0, readers, ready[0],
@@ -684,7 +679,15 @@ void Report() {
               per_frame(st_flares[1].exchange(0, std::memory_order_relaxed)),
               per_frame(st_flares[2].exchange(0, std::memory_order_relaxed)),
               st_umbra_cuts.exchange(0, std::memory_order_relaxed),
-              per_frame(st_umbra_naps.exchange(0, std::memory_order_relaxed)));
+              per_frame(st_umbra_naps.exchange(0, std::memory_order_relaxed)),
+              per_frame(st_umbra_found[0].exchange(0, std::memory_order_relaxed)),
+              per_frame(st_umbra_found[2].exchange(0, std::memory_order_relaxed)),
+              per_frame(st_umbra_found[1].exchange(0, std::memory_order_relaxed)),
+              per_frame(st_umbra_told[0].exchange(0, std::memory_order_relaxed)),
+              per_frame(st_umbra_told[1].exchange(0, std::memory_order_relaxed)),
+              per_frame(st_umbra_told[2].exchange(0, std::memory_order_relaxed)),
+              per_frame(st_umbra_told[3].exchange(0, std::memory_order_relaxed)),
+              per_frame(st_umbra_told[4].exchange(0, std::memory_order_relaxed)));
 }
 
 bool UmbraHistoryOn() {
@@ -692,18 +695,27 @@ bool UmbraHistoryOn() {
   return on && Enabled();
 }
 
+// Umbra's own variables: the camera it goes through the scene for, its objects, the places of its tree and the places these
+// are in (each: +4 the array), and its counts.
+constexpr uint32_t kUmbraCamera = 0x833878C8, kUmbraObjects = 0x833860D4, kUmbraPlaces = 0x8338B40C,
+                   kUmbraParents = 0x8338B498, kUmbraCounts = 0x83386350;
+
 // What one of Umbra's questions is about. An item: +12 its kind (0 an object, 1 a place of Umbra's tree, 2 a group), +16 the
-// object's number, +20 the place (+8 its number) or the group (up to ten items, +40 how many).
-void ReadUmbraItem(const uint8_t* base, uint32_t item, UmbraObjects& out) {
+// object's number, +20 the place (+8 its number) or the group (up to ten items, +40 how many). The numbers change when Umbra
+// puts its arrays in order, so what an object is known by is its address.
+void ReadUmbraItem(const uint8_t* base, uint32_t item, me2nx::UmbraHistory::Question& out) {
   const auto add = [&](uint32_t one) {
     const uint32_t kind = LoadBE(base, one + 12);
     if (kind > 1)
       return false;
-    const uint32_t number = kind == 0 ? LoadBE(base, one + 16) : LoadBE(base, LoadBE(base, one + 20) + 8);
-    out.object[out.count++] = (number << 2) | (kind << 1) | 1;
-    return true;
+    auto& o = out.object[out.count];
+    o.node = kind == 1;
+    o.number = LoadBE(base, o.node ? LoadBE(base, one + 20) + 8 : one + 16);
+    o.id = o.node ? LoadBE(base, one + 20) : LoadBE(base, LoadBE(base, kUmbraObjects) + o.number * 4);
+    return o.id != 0 && ++out.count;
   };
   out.count = 0;
+  out.camera = LoadBE(base, kUmbraCamera);
   if (!item)
     return;
   if (LoadBE(base, item + 12) != 2) {
@@ -711,13 +723,29 @@ void ReadUmbraItem(const uint8_t* base, uint32_t item, UmbraObjects& out) {
     return;
   }
   const uint32_t group = LoadBE(base, item + 20), count = LoadBE(base, group + 40);
-  if (count > 10)
+  if (count > me2nx::UmbraHistory::kGroup)
     return;
   for (uint32_t i = 0; i < count; ++i)
     if (const uint32_t one = LoadBE(base, group + i * 4); !one || !add(one)) {
       out.count = 0;
       return;
     }
+}
+
+// The answers that came after Umbra had gone on, into what it remembers, before it goes through the scene again.
+void TellUmbra(uint8_t* base) {
+  const uint32_t camera = LoadBE(base, kUmbraCamera);
+  if (!camera)
+    return;
+  const me2nx::UmbraMemory memory{base, camera, LoadBE(base, kUmbraParents)};
+  g_umbra.Resolve(camera, g_sa2_game_frames.load(std::memory_order_relaxed), EarlierAnswer,
+                  [&](const me2nx::UmbraHistory::Object& o, me2nx::UmbraHistory::Now now) {
+                    const uint32_t count = LoadBE(base, camera + (o.node ? 776 : 764));
+                    const bool there = o.number < count &&
+                                       LoadBE(base, LoadBE(base, o.node ? kUmbraPlaces : kUmbraObjects) + o.number * 4) == o.id &&
+                                       memory.Write(o, now);
+                    st_umbra_told[there ? int(now) : 4].fetch_add(1, std::memory_order_relaxed);
+                  });
 }
 
 // The samples of a pixel the engine's read divides by: its table (4, 2, 2, 2, 1) at the scene's mode (1). The renderer
@@ -778,6 +806,7 @@ REX_EXTERN(__imp__sub_82697138);
 REX_EXTERN(__imp__sub_82696C08);
 REX_EXTERN(__imp__sub_8274AF88);
 REX_EXTERN(__imp__sub_82DE3AE0);
+REX_EXTERN(__imp__sub_82DE8DF8);
 REX_EXTERN(__imp__sub_82C39310);
 
 // IDirect3DQuery9::Issue(query, flags) [sub_82A80318]. Its direct callers call it through this hook
@@ -902,6 +931,22 @@ BANJO_RENUT_HOOK_RAW(sub_8274AF88) {
   --t_in_umbra;
 }
 
+// Umbra goes through the scene once [sub_82DE8DF8(the walk, the objects it may leave out)].
+BANJO_RENUT_HOOK_RAW(sub_82DE8DF8) {
+  if (!t_in_umbra) {
+    __imp__sub_82DE8DF8(ctx, base);
+    return;
+  }
+  TellUmbra(base);
+  constexpr uint32_t kCounts[3] = {kUmbraCounts + 316, kUmbraCounts + 504, kUmbraCounts + 508};
+  uint32_t before[3];
+  for (int i = 0; i < 3; ++i)
+    before[i] = LoadBE(base, kCounts[i]);
+  __imp__sub_82DE8DF8(ctx, base);
+  for (int i = 0; i < 3; ++i)
+    st_umbra_found[i].fetch_add(LoadBE(base, kCounts[i]) - before[i], std::memory_order_relaxed);
+}
+
 // Umbra: whether the answer to the oldest of its questions is there [sub_82DE3AE0(the walk: +416 the questions, +424 the
 // oldest's number, +428 the one after the newest)].
 BANJO_RENUT_HOOK_RAW(sub_82DE3AE0) {
@@ -910,7 +955,7 @@ BANJO_RENUT_HOOK_RAW(sub_82DE3AE0) {
     return;
   }
   const uint32_t walk = ctx.r3.u32, oldest = LoadBE(base, walk + 424);
-  UmbraObjects objects;
+  me2nx::UmbraHistory::Question objects;
   if (oldest != LoadBE(base, walk + 428))
     ReadUmbraItem(base, LoadBE(base, LoadBE(base, walk + 416) + oldest * 4), objects);
   t_umbra = &objects;

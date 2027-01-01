@@ -26,6 +26,7 @@
 
 #include "me2nx_frame_diag.h"
 #include "me2nx_frame_pacing.h"
+#include "me2nx_scene_captures.h"
 #include "me2nx_logging.h"
 #include "renut_engine/gpu/banjo_renut_deko3d.h"
 #include "renut_engine/gpu/banjo_renut_tuning.h"
@@ -125,6 +126,7 @@ void OnFrame(double work_ms, double sleep_ms) {
   State &s = g_state;
   const auto now = Clock::now();
   CountFrame(now, work_ms + sleep_ms);  // the whole frame, the pacing's sleep included
+  me2nx::captures::FrameWork(work_ms);
   const Io io = ReadIo();
   // ME1-NX (2026-12-30): the renderer's work since the previous Swap, and the threads that were busy.
   const auto shaders = banjo::renut_gpu::deko3d::ShaderReadTotals();
