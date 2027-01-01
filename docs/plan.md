@@ -63,7 +63,8 @@ disc's files are in the one folder, so nobody is asked for a disc. Not played ye
 | Occlusion queries (`me2nx_occlusion.cpp`) | issue `82A80318`, result `82A805A0`, the engine's reader `827CEEA0` (its fifth argument says whether to wait), the scene's check of an object `82697138`, lens flares `82696C08` |
 | Skeletons (`me2nx_skeletons.cpp`, `me2nx_native_bones.cpp`) | the same rules; only `Pawn`s may go without a pose until ME2's cameras are counted |
 | Object and name lookups, the purge, the copies (`me2nx_native_cpu.cpp`) | found; tested against the game's own code |
-| Memory fetched ahead (`tools/fetch_ahead.py`) | six places; the draw lists, the scene's loops and streaming after the first profile |
+| Memory fetched ahead (`tools/fetch_ahead.py`) | 27 places; streaming after the first profile |
+| Shadows of characters (`me2nx_native_shadows.cpp`), new in Mass Effect 2 | shadow volumes made by the drawing thread for each light and character: `8254C078`, the mesh bent by the processor `8255BDE8` (now once a frame, not once a light), which triangles face the light `8255BC98` |
 | Threads | the game's thread `82857148` ("Main Thread", started by `828573B0`), rendering and pool threads `827BD330` |
 | Garbage collection's marking, Scaleform's glyph packer, property names | not taken over: ME2's are other code; to be looked at if a profile shows them |
 

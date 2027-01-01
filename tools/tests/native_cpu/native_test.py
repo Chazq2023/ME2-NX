@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The game's own PowerPC code against the native versions (app/me2nx_src/me2nx_native_cpu.cpp), on random data.
 
-  python3 tools/tests/native_cpu/native_test.py [--image out/default_image.bin] [--seconds 15] [--only purge|objects|names|copies|bones]
+  python3 tools/tests/native_cpu/native_test.py [--image out/default_image.bin] [--seconds 15] [--only purge|objects|names|copies|bones|shadows]
 
 The game's code comes from the user's own copy (out/default_image.bin, made by the codegen) and runs in ppcrun.py. The
 same start is laid out in two copies of the console's memory; in one the game's function runs, in the other the hook,
@@ -315,18 +315,130 @@ def bones_case(rnd, lib):
     return count[0], count[1], len(ONE.controlled), round(worst[0] * 1e9)
 
 
+def shadows_case(rnd, lib):
+    """A character's mesh, bent for its shadow and bent again for the next light, then the shadow's volume for a light."""
+    random.seed(rnd.random())
+    def number(m, a, v): m.store(a, 4, struct.unpack('>I', struct.pack('>f', v))[0])
+    V = {n: HOST + 0x3000 + 16 * i for i, n in enumerate(('relevance', 'level', 'bend', 'matrices', 'factory', 'draw'))}
+    def layout(m):
+        r = random; w = m.w; place = lambda: r.uniform(-100, 100); allocator(m)
+        for i, v in enumerate((0x1F1F1F0C, 0x1F1F1F0D, 0x1F1F1F0E, 0x1F1F1F0F)): w(0x833DD7D0 + 4 * i, v)   # made when the program starts
+        def matrices(n):
+            a = m.alloc(64 * n + 64)
+            for i in range(n):
+                for k in range(16): number(m, a + 64 * i + 4 * k, 0.0 if k in (3, 7, 11) else 1.0 if k == 15 else place() if k > 11 else r.uniform(-1, 1))
+            return a
+        lod = r.randint(0, 1); model = m.alloc(256); bones = r.randint(1, 40); size = r.choice((28, 28, 32))
+        parts = [(r.choice((0, 0, r.randint(1, 20))), r.randint(0, 60)) for _ in range(r.randint(1, 3))]; count = sum(map(sum, parts)) or 1
+        if not sum(map(sum, parts)): parts = [(1, 0)]
+        chunks = m.alloc(52 * len(parts)); at = 0; vertices = m.alloc(size * count + 16)
+        for i, (rigid, soft) in enumerate(parts):
+            c = chunks + 52 * i; k = r.randint(1, 30); ls = m.alloc(2 * k); w(c, at); w(c + 28, ls); w(c + 32, k); w(c + 36, k); w(c + 40, rigid); w(c + 44, soft)
+            for j in range(k): m.store(ls + 2 * j, 2, r.randint(0, bones - 1))
+            for j in range(rigid + soft):
+                v = vertices + size * (at + j)
+                for q in range(3): number(m, v + 4 * q, place())
+                a, b, d = (r.choice((0, r.randint(0, 80))) for _ in range(3)); weights = (255 - a - b - d, a, b, d) if j >= rigid else (255, 0, 0, 0)
+                for q in range(4): m.store(v + 20 + q, 1, r.randint(0, k - 1)); m.store(v + 24 + q, 1, weights[q])
+            at += rigid + soft
+        w(model + 12, chunks); w(model + 16, len(parts)); w(model + 132, count); w(model + 176, vertices); w(model + 180, size)
+        n = r.choice((0, r.randint(1, 80), r.randint(1, 80))) if count > 2 else 0; idx = m.alloc(6 * n + 8)
+        for i in range(n):   # three different corners: which way a triangle without a surface looks is chance
+            for q, v in enumerate(r.sample(range(count), 3)): m.store(idx + 6 * i + 2 * q, 2, v)
+        w(model + 104, idx); w(model + 108, 3 * n)
+        e = r.randint(0, 120) if n else 0; edges = m.alloc(16 * e + 16)
+        for i in range(e):
+            for q, v in enumerate((r.randint(0, count - 1), r.randint(0, count - 1), r.randint(0, n - 1), r.choice((0xFFFFFFFF, *[r.randint(0, n - 1)] * 4)))): w(edges + 16 * i + 4 * q, v)
+        w(model + 92, edges); w(model + 96, e)
+        mesh = m.alloc(256); models = m.alloc(8); w(models + 4 * lod, model); w(mesh + 160, models)
+        buffer = m.alloc(64); w(buffer + 24, 0x40000000 | 3); w(buffer + 28, r.getrandbits(32)); holder = m.alloc(16); w(holder + 8, buffer)
+        level = m.alloc(64); w(level + 16 + 20, holder); w(level + 36, holder); levels = m.alloc(8); w(levels + 4 * lod, level)
+        o, ov = m.alloc(128), m.alloc(64); w(o, ov); w(o + 24, mesh); w(o + 40, levels); w(o + 52, r.choice((0xFFFFFFFF, lod)))
+        for at, f in ((32, V['factory']), (40, 0x8255BC98), (44, V['bend']), (52, V['level'])): w(ov + at, f)
+        if r.random() < 0.5: w(o + 56, m.alloc(12 * count + 4)); w(o + 60, count); w(o + 64, count)
+        dyn = m.alloc(32) if r.random() < 0.95 else 0; w(o + 68, dyn)
+        if dyn: w(dyn + 4, matrices(bones)); w(dyn + 8, bones)
+        proxy, pv = m.alloc(256), m.alloc(96); w(proxy, pv); w(pv + 44, V['relevance']); w(pv + 80, V['matrices']); w(proxy + 148, mesh); w(proxy + 152, o)
+        draw, dv = m.alloc(16), m.alloc(16); w(draw, dv); w(dv, V['draw'])
+        light = m.alloc(256)
+        for q in range(3): number(m, light + 192 + 4 * q, r.uniform(-400, 400))
+        number(m, light + 204, r.choice((0.0, 1.0)))
+        gpu = m.alloc(32 * count + 64); spare = matrices(2)
+        table = m.alloc(16); ib = m.alloc(64); res = m.alloc(64); data = m.alloc(2 * (6 * n + 6 * e) + 16)
+        w(ib + 4, table); w(table + 4, 8); w(ib + 8, res); w(res + 24, 0x12345600)
+        return dict(lod=lod, o=o, proxy=proxy, draw=draw, light=light, gpu=gpu, count=count, buffer=buffer, spare=spare, ib=ib, data=data, model=model, dyn=dyn, n=n, e=e,
+                    group=r.randint(0, 3), shown=r.random() < 0.95, end=m.top)
+    a = both(layout); heap = (HEAP, a['end']); note = lambda *x: (lambda g, f, m: m.calls.append((x[0], *[u32(g[i]) for i in x[1:]])))
+    def lock(g, f, m):
+        m.calls.append(('lock', *[u32(g[i]) for i in range(3, 11)], m.r(u32(g[1]) + 84))); g[3] = a['gpu']
+    stubs = {**heap_stubs(), 0x82A7E880: lock, 0x82A7EB80: note('unlock', 3, 4, 5)}
+    worst = [0.0]
+    def near(m):   # the native code need not round each step alike
+        if m is ONE: return
+        at = ONE.r(a['o'] + 56)
+        if at != TWO.r(a['o'] + 56) or not at: return
+        for i in range(3 * a['count']):
+            x, y = (struct.unpack('>f', q.m[at + 4 * i:at + 4 * i + 4])[0] for q in (ONE, TWO)); d = abs(x - y) / max(100.0, abs(x)); worst[0] = max(worst[0], d)
+            if not d < 3e-6: raise SystemExit(f'bend: vertex {i // 3}, number {i % 3}: {x} {y}')
+        for q in (ONE, TWO):
+            for i in range(a['count']):
+                if ONE.calls: assert q.m[a['gpu'] + 16 * i:a['gpu'] + 16 * i + 12] == q.m[at + 12 * i:at + 12 * i + 12] == q.m[a['gpu'] + 16 * (a['count'] + i):a['gpu'] + 16 * (a['count'] + i) + 12], 'the buffer'
+        TWO.m[at:at + 12 * a['count']] = ONE.m[at:at + 12 * a['count']]
+        for k in (0, 1):
+            for i in range(a['count']): b = a['gpu'] + 16 * (k * a['count'] + i); TWO.m[b:b + 12] = ONE.m[b:b + 12]
+    again, ready = random.choice((0, 1, 1)), random.random() < 0.95
+    lib.next_frame()
+    compare(lib, 0x8255BDE8, (a['o'], a['lod'], again, int(ready), 0), stubs, 'bend', tidy=near, heap=heap)
+    bent = len(ONE.calls) > 0
+    # For the next light: the same without doing it; after a change of the bones, or in the next frame, it is done.
+    if bent:
+        for change in random.sample(('none', 'bones', 'frame'), 2):
+            if change == 'bones':
+                for m in (ONE, TWO): m.w(m.r(a['dyn'] + 4) + 48, 0x42C80000 + random.Random(a['count']).getrandbits(20))
+            if change == 'frame': lib.next_frame()
+            for m in (ONE, TWO): m.calls = []
+            before = bytes(TWO.m[a['gpu']:a['gpu'] + 32 * a['count']])
+            def same(m):
+                if m is TWO and change == 'none': assert not TWO.done and before == TWO.m[a['gpu']:a['gpu'] + 32 * a['count']], 'done again'
+                elif m is TWO: assert TWO.done, 'not done again'
+                near(m)
+            def quiet(g, f, m): lock(g, f, m); m.done = True; m.calls = []
+            for m in (ONE, TWO): m.done = False
+            compare(lib, 0x8255BDE8, (a['o'], a['lod'], 1, 1, 0), {**stubs, 0x82A7E880: quiet, 0x82A7EB80: lambda g, f, m: None}, 'bend: ' + change, tidy=same, heap=heap)
+    # The volume.
+    if not ONE.r(a['o'] + 56):
+        for m in (ONE, TWO): m.w(a['o'] + 56, a['gpu'])
+    for m in (ONE, TWO): m.calls = []
+    def relevance(g, f, m): m.calls.append(('relevance', *[u32(g[i]) for i in (4, 5)])); g[3] = u32(g[3]); m.w(g[3], 0xFFFFFFFF if a['shown'] else 0)
+    def transforms(g, f, m):
+        m.calls.append(('matrices', u32(g[3]), u32(g[4])))
+        for k, i in ((5, 0), (6, 64)): m.m[u32(g[k]):u32(g[k]) + 64] = m.m[a['spare'] + i:a['spare'] + i + 64]
+    def create(g, f, m): m.calls.append(('create', *[u32(g[i]) for i in (4, 5, 6)])); m.w(u32(g[3]), a['ib'])
+    def answer(name, value, *of):
+        def f_(g, f, m): m.calls.append((name, *[u32(g[i]) for i in of])); g[3] = value
+        return f_
+    def drawn(g, f, m): m.calls.append(('draw', *[u32(g[i]) for i in (3, 4, 5, 7, 8, 9, 10)], bytes(m.m[u32(g[6]):u32(g[6]) + 64]), bytes(m.m[a['data']:a['data'] + 6 * u32(g[8])]))); m.drawn = u32(g[8])
+    for m in (ONE, TWO): m.drawn = 0
+    compare(lib, 0x8254C078, (a['proxy'], a['draw'], 0x11110000, a['light'], a['group']), {**heap_stubs(),
+            V['relevance']: relevance, V['level']: answer('level', a['lod'], 3), V['bend']: answer('bend', 0, 3, 4, 5, 6, 7), V['matrices']: transforms,
+            V['factory']: answer('factory', 0x22220000, 3, 4), V['draw']: drawn, 0x827CF6F0: create, 0x827CF898: answer('lock', a['data'], 3, 4),
+            0x82A7EB80: note('unlock', 3, 4, 5), 0x822C9338: note('release', 3)}, 'volume', heap=heap)
+    return a['count'] if bent else 0, ONE.drawn, a['n'] + a['e'], round(worst[0] * 1e9)
+
+
 def main():
     with tempfile.TemporaryDirectory() as t:
         so = os.path.join(t, 'native.dylib')
         sdk = subprocess.run(['xcrun', '--show-sdk-path'], capture_output=True, text=True).stdout.strip() if sys.platform == 'darwin' else ''
         inc = ['-isysroot', sdk, '-isystem', sdk + '/usr/include/c++/v1'] if sdk else []
         subprocess.run(['c++', *inc, '-I', os.path.join(HERE, 'stub'), '-std=c++20', '-O2', '-Wall', '-shared', '-fPIC', '-pthread', '-o', so,
-                        os.path.join(HERE, 'native_test.cpp'), os.path.join(HERE, '../../../app/me2nx_src/me2nx_native_bones.cpp')], check=True)
+                        os.path.join(HERE, 'native_test.cpp'), *[os.path.join(HERE, '../../../app/me2nx_src/me2nx_native_%s.cpp' % n) for n in ('bones', 'shadows')]], check=True)
         lib = ctypes.CDLL(so); lib.native.argtypes = [ctypes.c_uint32, ctypes.c_void_p, ctypes.c_void_p]
         for name, case, say in (('purge', purge_case, '{} places, {} deleted; {} times gone on with in the next frame'),
                                 ('objects', objects_case, '{} objects, {} found'), ('names', names_case, '{} lookups, {} names'),
                                 ('copies', copies_case, '{} calls, {} bytes'),
-                                ('bones', bones_case, '{} bones composed, {} for the GPU, {} by a controller; furthest apart, summed: {} billionths')):
+                                ('bones', bones_case, '{} bones composed, {} for the GPU, {} by a controller; furthest apart, summed: {} billionths'),
+                                ('shadows', shadows_case, '{} vertices bent, {} triangles of volumes from {} triangles and edges; furthest apart, summed: {} billionths')):
             if A.only not in ('', name): continue
             end, seed, tot = time.time() + A.seconds, A.first, [0] * 4
             while time.time() < end:

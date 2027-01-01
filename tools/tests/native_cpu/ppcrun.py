@@ -30,6 +30,16 @@ def vector(t,V,g,mem):
         ra=int(o[1][1:]); at=((g[ra] if ra else 0)+g[int(o[2][1:])])&0xfffffff0
         if name[0]=='l': V[d]=[mem.load(at+4*i,4) for i in range(4)]
         else: [mem.store(at+4*i,4,V[d][i]) for i in range(4)]
+    elif name in('lvlx','lvrx','lvsl','stvewx'):
+        ra=int(o[1][1:]); at=((g[ra] if ra else 0)+g[int(o[2][1:])])&0xffffffff; k=at&15; at-=k; b=lambda q: [int.from_bytes(q[i:i+4],'big') for i in(0,4,8,12)]
+        if name=='lvsl': V[d]=b(bytes(range(k,k+16)))
+        elif name=='stvewx': mem.store(at+(k&12),4,V[d][k>>2])
+        else: m=bytes(mem.load(at+i,1) for i in range(16)); V[d]=b(m[k:]+bytes(k) if name=='lvlx' else bytes(16-k)+m[:k])
+    elif name=='vperm': q=b''.join(x.to_bytes(4,'big') for x in r(1)+r(2)); m=bytes(q[(x>>j)&31] for x in r(3) for j in(24,16,8,0)); V[d]=[int.from_bytes(m[i:i+4],'big') for i in(0,4,8,12)]
+    elif name=='vmaddfp': V[d]=[W1(sg(a*b+c)) for a,b,c in zip(fl(1),fl(2),fl(3))]
+    elif name=='vnmsubfp': V[d]=[W1(sg(c-a*b)) for a,b,c in zip(fl(1),fl(2),fl(3))]
+    elif name=='vmsum3fp': m=[sg(a*b) for a,b in zip(fl(1)[:3],fl(2)[:3])]; V[d]=[W1(sg(sg(m[0]+m[1])+m[2]))]*4
+    elif name=='vcuxwfp': assert n(2)==0; V[d]=[W1(float(a)) for a in r(1)]
     elif name=='vaddfp': V[d]=[W1(sg(a+b)) for a,b in zip(fl(1),fl(2))]
     elif name=='vsubfp': V[d]=[W1(sg(a-b)) for a,b in zip(fl(1),fl(2))]
     elif name=='vmulfp': V[d]=[W1(sg(a*b)) for a,b in zip(fl(1),fl(2))]
@@ -46,6 +56,7 @@ def vector(t,V,g,mem):
     elif name=='vupkd3d128' and n(2)==4:   # two 16-bit numbers: 3 + n / 2^22 each, 0, 1
         w=r(1)[3]; k=lambda x: W1(3.0+s(x,16)/4194304.0); V[d]=[k(w>>16),k(w&0xffff),0,0x3f800000]
     else: raise Halt('vector: '+t)
+c32=lambda a,b,c: ((a&0xffffffff)+(b&0xffffffff)+c)>>32   # the programs run in 32-bit mode: the carry of the lower halves
 def run(img,fn,args,mem,limit=4000,fargs=(),calls=None,regs=None):
     g=regs if regs is not None else [0]*32; f=[0.0]*32; cr=[0]*32; ctr=0; lr=0xDEAD0000; ca=0
     if regs is None: g[1]=0x70010000; g[13]=0x70020000
@@ -67,9 +78,9 @@ def run(img,fn,args,mem,limit=4000,fargs=(),calls=None,regs=None):
         if op==14: g[rt]=((g[ra] if ra else 0)+d)&M
         elif op==15: g[rt]=((g[ra] if ra else 0)+(d<<16))&M
         elif op==7: g[rt]=(s(g[ra],64)*d)&M
-        elif op==8: r=(~g[ra]&M)+(d&M)+1; ca=r>>64; g[rt]=r&M
+        elif op==8: r=(~g[ra]&M)+(d&M)+1; ca=c32(~g[ra],d,1); g[rt]=r&M
         elif op in(12,13):
-            r=g[ra]+(d&M); ca=r>>64; g[rt]=r&M
+            r=g[ra]+(d&M); ca=c32(g[ra],d,0); g[rt]=r&M
             if op==13: cmpset(0,s(g[rt],32),0)
         elif op==10: cmpset(rt>>2,(g[ra]&(M if rt&1 else 0xffffffff)),ui)
         elif op==11: cmpset(rt>>2,s(g[ra],64 if rt&1 else 32),d)
@@ -151,10 +162,11 @@ def run(img,fn,args,mem,limit=4000,fargs=(),calls=None,regs=None):
             A=g[ra];B=g[rb];SS=g[rt]
             if xo==266: g[rt]=(A+B)&M; res=g[rt]
             elif xo==40: g[rt]=(B-A)&M; res=g[rt]
-            elif xo==8: r=(~A&M)+B+1; ca=r>>64; g[rt]=r&M; res=g[rt]
-            elif xo==136: r=(~A&M)+B+ca; ca=r>>64; g[rt]=r&M; res=g[rt]
-            elif xo==10: r=A+B; ca=r>>64; g[rt]=r&M; res=g[rt]
-            elif xo==202: r=A+ca; ca=r>>64; g[rt]=r&M; res=g[rt]
+            elif xo==8: r=(~A&M)+B+1; ca=c32(~A,B,1); g[rt]=r&M; res=g[rt]
+            elif xo==136: r=(~A&M)+B+ca; ca=c32(~A,B,ca); g[rt]=r&M; res=g[rt]
+            elif xo==10: r=A+B; ca=c32(A,B,0); g[rt]=r&M; res=g[rt]
+            elif xo==200: r=(~A&M)+ca; ca=c32(~A,0,ca); g[rt]=r&M; res=g[rt]
+            elif xo==202: r=A+ca; ca=c32(A,0,ca); g[rt]=r&M; res=g[rt]
             elif xo==104: g[rt]=(-A)&M; res=g[rt]
             elif xo==75: g[rt]=((s(A,32)*s(B,32))>>32)&M; res=g[rt]
             elif xo==235: g[rt]=(s(A,32)*s(B,32))&M; res=g[rt]
@@ -179,7 +191,7 @@ def run(img,fn,args,mem,limit=4000,fargs=(),calls=None,regs=None):
             elif xo==954: g[ra]=s(SS,8)&M; res=g[ra]
             elif xo==0: cmpset(rt>>2,s(A,64 if rt&1 else 32),s(B,64 if rt&1 else 32)); rc=0
             elif xo==32: k=M if rt&1 else 0xffffffff; cmpset(rt>>2,A&k,B&k); rc=0
-            elif xo in(103,359,231,487): vector(text_of(fn,pc),V,g,mem); rc=0
+            elif xo in(6,103,359,231,487): vector(text_of(fn,pc),V,g,mem); rc=0
             elif xo in(23,87,279,21): g[rt]=mem.load(((A if ra else 0)+B)&0xffffffff,{23:4,87:1,279:2,21:8}[xo]); rc=0
             elif xo in(151,215,407,149): mem.store(((A if ra else 0)+B)&0xffffffff,{151:4,215:1,407:2,149:8}[xo],SS); rc=0
             elif xo==535: f[rt]=struct.unpack('>f',struct.pack('>I',mem.load(((A if ra else 0)+B)&0xffffffff,4)))[0]; raw.pop(rt,0); rc=0
