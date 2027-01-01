@@ -38,8 +38,29 @@
 ## Status
 
 > [!WARNING]
-> **Not playable yet.** The port is being built up from ME1-NX's; it has not run on a Switch so far. What is done and what
-> comes next is in [docs/plan.md](docs/plan.md).
+> **Early work in progress.** On a real Switch the game starts, plays and saves: the films, the main menu, the prologue and
+> the first mission's fights. Things to know:
+> - **Only the beginning has been played.** The rest of the campaign, the map where the Xbox 360 asked for the other disc,
+>   the DLC's missions, docked play and long sessions are untested.
+> - **Close to a locked 30 fps, not all the way.** In the last measured test (handheld, 540p upscaled to 720p, CPU 1326 / GPU
+>   537 MHz, the [clock profile](#clock-profile)) wide fights ran at 29.4 to 30 fps. Single frames take longer now and then:
+>   when a panel of the HUD opens, characters appear, something explodes or the next part of a level comes in. **These figures
+>   are from a build with a recorded profile ([step 8](#8-for-smooth-fights-a-recorded-profile-recommended)).**
+> - **In the heaviest moments a little is left out:** while a frame does not get finished in time, lamps do not light the
+>   small, far objects they show least on. `me2nx_overload = false` in `me2.toml` turns that off.
+> - **Two early test builds crashed**, and the cause was not found. Later builds check for what was seen there and did not crash
+>   in the four test sessions since. If it happens to you, [the report](#troubleshooting) helps.
+> - **The first start is not complete.** The game makes a few of its shaders itself while it runs, so no disc has them:
+>   until you have added them ([step 7](#7-after-the-first-start-the-games-own-shaders-once)), films are black and some
+>   menus and text are missing.
+> - **Known picture fault:** the orange panels in the first scene with the Illusive Man may flicker.
+> - **The DLC** (all eight packs, from your own downloaded packages) is found and opened by the game; its missions have not been
+>   played yet.
+> - **It is built on a Mac.** The build has only been run on one Intel Mac with macOS 15. Apple Silicon, Linux and Windows
+>   are untested.
+> - **The on-screen button prompts are still the Xbox ones**, and there is no online play or marketplace.
+>
+> What was found out, and what comes next, is in [docs/plan.md](docs/plan.md).
 
 ## Supported editions
 
@@ -47,8 +68,8 @@
 
 | Disc (media ID) | `default.xex` | Status |
 | :--- | :---: | :--- |
-| Disc 1: `6EE5A52F` (title `454108CE`) | 0.0.0.1 | 🛠 what the port is built with |
-| Disc 2: `027D8AAF` (title `454108CE`) | 0.0.0.1 | 🛠 what the port is built with |
+| Disc 1: `6EE5A52F` (title `454108CE`) | 0.0.0.1 | ✅ tested |
+| Disc 2: `027D8AAF` (title `454108CE`) | 0.0.0.1 | 🛠 what the port is built with; its part of the game is not played yet |
 | Other media IDs | | ❔ untested: other program builds, likely not working |
 | PC, PS3, Legendary Edition | | ❌ different program and data |
 
@@ -325,7 +346,8 @@ The clocks the port is tuned for (all from the console's own clock table):
 | **Handheld** (540p → 720p with FSR) | 1326 MHz | 537 MHz | 1600 MHz |
 | **Docked** (720p → 1080p with FSR) | 1785 MHz | 768 MHz | 1600 MHz |
 
-They are ME1-NX's profile; neither row has been measured with *Mass Effect 2* yet. The original sys-clk holds the
+They are ME1-NX's profile. The handheld row is what the port was tested with; the docked one has not been tried with
+*Mass Effect 2* yet. The original sys-clk holds the
 handheld GPU at 460 MHz at most, its forks allow 537. Turning on **dynamic resolution** in the options helps at any clock.
 
 With [sys-clk](https://github.com/retronx-team/sys-clk) (or a fork of it) installed, add the `[014D45324E580000]` section of

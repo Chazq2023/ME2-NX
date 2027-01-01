@@ -23,6 +23,7 @@ ALLOW = [
     (r'^sdk/src/graphics/shaders/', {'large'}),                              # the SDK's own compute shaders
     (r'^sdk/resources/templates/', {'generated'}),                           # the generator's templates: no game code
     (r'^forwarder/icon_me2nx\.jpg$', {'image'}),                               # plain text made for this port
+    (r'^forwarder/icon_me1\.jpg$', {'image'}),                                 # ME1-NX's, the same: in the first commits only
 ]
 # Files with a few lines that look like translated code and are not: how many, looked at one by one. More is a finding.
 HAND_WRITTEN = {

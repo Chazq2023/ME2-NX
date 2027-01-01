@@ -49,6 +49,7 @@ KNOWN = [
      r'0102030004110512|9798999aa2a3a4a5|3106124151076171|8a92939495969798)'),
     #                                                                       ^ JPEG's standard Huffman tables (T.81 K.3)
     (r'^sdk/include/rex/graphics/format/ucode\.h$', r'^(When three constants are| third constant must)'),  # Xenia's
+    (r'^app/thirdparty/uam/generated/glsl/glcpp/glcpp-parse\.c$', r'^012122232425262728292a2b2c2d2e2f'),  # bison's, counting up
     (r'^tools/mac/build_switch\.sh$', r'^const size_t g_(dxil|spirv)Cache(Dec|C)ompressedSize = 0;$'),  # the empty table
 ]
 
