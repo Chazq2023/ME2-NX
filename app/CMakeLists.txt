@@ -52,6 +52,7 @@ set(MGR_SOURCES
     me2nx_src/me2nx_options_menu.cpp
     me2nx_src/me2nx_logging.cpp
     me2nx_src/me2nx_native_bones.cpp
+    me2nx_src/me2nx_native_sound.cpp
     me2nx_src/me2nx_native_shadows.cpp
     me2nx_src/me2nx_native_cpu.cpp
     me2nx_src/me2nx_tick.cpp

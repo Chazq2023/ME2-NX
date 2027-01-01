@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The game's own PowerPC code against the native versions (app/me2nx_src/me2nx_native_cpu.cpp), on random data.
 
-  python3 tools/tests/native_cpu/native_test.py [--image out/default_image.bin] [--seconds 15] [--only purge|objects|names|copies|bones|shadows]
+  python3 tools/tests/native_cpu/native_test.py [--image out/default_image.bin] [--seconds 15] [--only purge|objects|names|copies|bones|shadows|sound]
 
 The game's code comes from the user's own copy (out/default_image.bin, made by the codegen) and runs in ppcrun.py. The
 same start is laid out in two copies of the console's memory; in one the game's function runs, in the other the hook,
@@ -28,7 +28,7 @@ u32 = lambda v: v & 0xFFFFFFFF
 
 
 class Reg(ctypes.Union): _fields_ = [('u64', ctypes.c_uint64), ('f64', ctypes.c_double)]
-class Ctx(ctypes.Structure): _fields_ = [(n, Reg) for n in ('r1', 'r3', 'r4', 'r5', 'r6', 'r7', 'r8', 'r9', 'r10', 'f1')]
+class Ctx(ctypes.Structure): _fields_ = [(n, Reg) for n in ('r1', 'r3', 'r4', 'r5', 'r6', 'r7', 'r8', 'r9', 'r10', 'f1', 'f2')]
 GAME = ctypes.CFUNCTYPE(None, ctypes.c_uint32, ctypes.POINTER(Ctx))
 
 
@@ -54,19 +54,20 @@ class Mem:
 ONE, TWO = Mem(), Mem()
 
 
-def compare(lib, address, args, stubs, what, limit=3_000_000, outside=(), tidy=lambda m: None, again=lambda m: False, heap=(HEAP, HEAP + SIZE)):
+def compare(lib, address, args, stubs, what, limit=3_000_000, outside=(), tidy=lambda m: None, again=lambda m: False, heap=(HEAP, HEAP + SIZE), fargs=()):
     """Runs the function both ways on ONE and TWO (laid out the same) and compares them."""
     regs = [0] * 32; regs[1] = STACK; regs[13] = 0x70020000
     for i, v in enumerate(args): regs[3 + i] = v
-    a, _ = run(IMG, address, (), ONE, limit, (), {k: (lambda g, f, m, k=k, v=v: v(g, f, m)) for k, v in stubs.items()}, regs)
+    a, _ = run(IMG, address, (), ONE, limit, fargs, {k: (lambda g, f, m, k=k, v=v: v(g, f, m)) for k, v in stubs.items()}, regs)
     ctx = Ctx(); ctx.r1.u64 = STACK
     for i, v in enumerate(args): getattr(ctx, 'r%d' % (3 + i)).u64 = v & (2**64 - 1)
+    for i, v in enumerate(fargs): getattr(ctx, 'f%d' % (1 + i)).f64 = v
     failed = []
     def game(addr, c):
         try:
             c = c.contents; g = [0] * 32; g[1] = c.r1.u64; g[13] = 0x70020000
             for i in range(3, 11): g[i] = getattr(c, 'r%d' % i).u64
-            f = [0.0] * 32; f[1] = c.f1.f64
+            f = [0.0] * 32; f[1] = c.f1.f64; f[2] = c.f2.f64
             if addr in stubs: stubs[addr](g, f, TWO)
             else: run(IMG, addr, (), TWO, limit, (), stubs, g)
             for i in range(3, 11): getattr(c, 'r%d' % i).u64 = g[i] & (2**64 - 1)
@@ -426,19 +427,63 @@ def shadows_case(rnd, lib):
     return a['count'] if bent else 0, ONE.drawn, a['n'] + a['e'], round(worst[0] * 1e9)
 
 
+def sound_case(rnd, lib):
+    """The sound engine's loops: a channel added to the mix, and a piece of a sound at another speed, piece after piece as
+    the engine asks. The numbers may differ in the last bit."""
+    random.seed(rnd.random()); single = lambda x: struct.unpack('>f', struct.pack('>f', x))[0]
+    worst = [0.0]
+    def floats(at, n, size):
+        def near(m):
+            if m is ONE: return
+            x, y = (struct.unpack('>%df' % n, q.m[at:at + 4 * n]) for q in (ONE, TWO))
+            for i in range(n):
+                d = abs(x[i] - y[i]); worst[0] = max(worst[0], d)
+                if not d <= size * 1.3e-7: raise SystemExit(f'sound: number {i} of {n}: {x[i]} {y[i]}')
+            TWO.m[at:at + 4 * n] = ONE.m[at:at + 4 * n]
+        return near
+    if random.random() < 0.4:
+        frames = random.choice((0, 7, 16, 256, 1024, random.randint(1, 1024)))
+        def layout(m):
+            a = [m.alloc(4200) for _ in range(2)]
+            for p in a: m.m[p:p + 4160] = struct.pack('>1040f', *[random.uniform(-1, 1) for _ in range(1040)])
+            this = m.alloc(32); m.store(this + 8, 2, frames); return this, *a
+        this, src, dst = both(layout); volume, step = random.choice((0.0, 1.0, random.random())), random.choice((0.0, 0.0, random.uniform(-1, 1) / 1024))
+        compare(lib, 0x82E40AD0, (this, src, dst), {}, 'mix', heap=(HEAP, ONE.top), tidy=floats(dst, 1040, 4), fargs=(single(volume), single(step)))
+        return 1, 0, 0, round(worst[0] * 1e9)
+    channels = random.choice((1, 1, 2)); room = random.choice((1024, 256, random.randint(1, 1024))); have = random.choice((random.randint(1, 1500), random.randint(1, 20)))
+    speed = random.choice((random.randint(1, 1 << 15), random.randint(1 << 15, 1 << 17), random.randint(1 << 15, 1 << 17), 1 << 16, random.randint(1 << 17, 1 << 20)))
+    def layout(m):
+        data = m.alloc(2 * channels * (have + 1)); m.m[data:data + 2 * channels * have] = random.randbytes(2 * channels * have)
+        out = m.alloc(4 * channels * 1024 + 16, random.choice((4, 16))); i, o, st = m.alloc(32), m.alloc(32), m.alloc(64)
+        m.w(i, data); m.store(i + 12, 2, have); m.store(i + 14, 2, have); m.w(o, out); m.store(o + 12, 2, 1024)
+        m.store(st, 4, random.getrandbits(32)); m.w(st + 32, random.choice((0, random.getrandbits(16)))); m.w(st + 36, speed)
+        return data, out, i, o, st
+    data, out, i, o, st = both(layout); calls = samples = 0
+    for _ in range(4):   # until the sound or the room is used up; then more of it, or a new block
+        before = ONE.r(st + 28)
+        a, b = compare(lib, (0x82E4A188, 0x82E4A510)[channels - 1], (i, o, room, st), {}, f'speed {speed:X}, {channels} channels', heap=(HEAP, ONE.top), tidy=floats(out, 1024 * channels, 1))
+        assert u32(a) == u32(b), ('what it says', a, b)
+        calls += 1; samples += ONE.load(o + 14, 2) - before
+        for m in (ONE, TWO):
+            if u32(a) == 45: m.w(st + 28, 0); m.store(o + 14, 2, 0)
+            if not m.load(i + 14, 2): m.w(st + 24, 0); m.store(i + 14, 2, have)
+    return 0, calls, samples, round(worst[0] * 1e9)
+
+
 def main():
     with tempfile.TemporaryDirectory() as t:
         so = os.path.join(t, 'native.dylib')
         sdk = subprocess.run(['xcrun', '--show-sdk-path'], capture_output=True, text=True).stdout.strip() if sys.platform == 'darwin' else ''
         inc = ['-isysroot', sdk, '-isystem', sdk + '/usr/include/c++/v1'] if sdk else []
         subprocess.run(['c++', *inc, '-I', os.path.join(HERE, 'stub'), '-std=c++20', '-O2', '-Wall', '-shared', '-fPIC', '-pthread', '-o', so,
-                        os.path.join(HERE, 'native_test.cpp'), *[os.path.join(HERE, '../../../app/me2nx_src/me2nx_native_%s.cpp' % n) for n in ('bones', 'shadows')]], check=True)
+                        os.path.join(HERE, 'native_test.cpp'), *[os.path.join(HERE, '../../../app/me2nx_src/me2nx_native_%s.cpp' % n) for n in ('bones', 'shadows', 'sound')]], check=True)
         lib = ctypes.CDLL(so); lib.native.argtypes = [ctypes.c_uint32, ctypes.c_void_p, ctypes.c_void_p]
         for name, case, say in (('purge', purge_case, '{} places, {} deleted; {} times gone on with in the next frame'),
                                 ('objects', objects_case, '{} objects, {} found'), ('names', names_case, '{} lookups, {} names'),
                                 ('copies', copies_case, '{} calls, {} bytes'),
                                 ('bones', bones_case, '{} bones composed, {} for the GPU, {} by a controller; furthest apart, summed: {} billionths'),
-                                ('shadows', shadows_case, '{} vertices bent, {} triangles of volumes from {} triangles and edges; furthest apart, summed: {} billionths')):
+                                ('shadows', shadows_case, '{} vertices bent, {} triangles of volumes from {} triangles and edges; furthest apart, summed: {} billionths'),
+                                ('sound', sound_case, '{} channels mixed, {} pieces at another speed, {} samples; furthest apart, summed: {} billionths')):
             if A.only not in ('', name): continue
             end, seed, tot = time.time() + A.seconds, A.first, [0] * 4
             while time.time() < end:

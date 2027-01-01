@@ -39,7 +39,17 @@ def vector(t,V,g,mem):
     elif name=='vmaddfp': V[d]=[W1(sg(a*b+c)) for a,b,c in zip(fl(1),fl(2),fl(3))]
     elif name=='vnmsubfp': V[d]=[W1(sg(c-a*b)) for a,b,c in zip(fl(1),fl(2),fl(3))]
     elif name=='vmsum3fp': m=[sg(a*b) for a,b in zip(fl(1)[:3],fl(2)[:3])]; V[d]=[W1(sg(sg(m[0]+m[1])+m[2]))]*4
-    elif name=='vcuxwfp': assert n(2)==0; V[d]=[W1(float(a)) for a in r(1)]
+    elif name=='vcuxwfp': V[d]=[W1(sg(a/2**n(2))) for a in r(1)]
+    elif name=='vcsxwfp': V[d]=[W1(sg(s(a,32)/2**n(2))) for a in r(1)]
+    elif name=='vand': V[d]=[a&b for a,b in zip(r(1),r(2))]
+    elif name=='vsrw': V[d]=[a>>(b&31) for a,b in zip(r(1),r(2))]
+    elif name=='vadduws': V[d]=[min(a+b,0xffffffff) for a,b in zip(r(1),r(2))]
+    elif name=='vmrghh': h=lambda x: [x[0]>>16,x[0]&0xffff,x[1]>>16,x[1]&0xffff]; a,b=h(r(1)),h(r(2)); V[d]=[a[i]<<16|b[i] for i in range(4)]
+    elif name in('vupkhsb','vupklsb') and o[2]=='v96':   # the VMX128 form with 96: 16-bit numbers into 32-bit ones
+        x=r(1)[:2] if name=='vupkhsb' else r(1)[2:]; V[d]=[s(q,16)&0xffffffff for w in x for q in(w>>16,w&0xffff)]
+    elif name in('stvlx','stvrx'):
+        ra=int(o[1].strip('r')); at=((g[ra] if ra else 0)+g[int(o[2][1:])])&0xffffffff; k=at&15; q=b''.join(x.to_bytes(4,'big') for x in V[d])
+        for i in(range(16-k) if name=='stvlx' else range(16-k,16)): mem.store(at+i-(16 if name=='stvrx' else 0),1,q[i])
     elif name=='vaddfp': V[d]=[W1(sg(a+b)) for a,b in zip(fl(1),fl(2))]
     elif name=='vsubfp': V[d]=[W1(sg(a-b)) for a,b in zip(fl(1),fl(2))]
     elif name=='vmulfp': V[d]=[W1(sg(a*b)) for a,b in zip(fl(1),fl(2))]
@@ -109,7 +119,9 @@ def run(img,fn,args,mem,limit=4000,fargs=(),calls=None,regs=None):
             if op==45: g[ra]=ea
         elif op==48: f[rt]=struct.unpack('>f',struct.pack('>I',mem.load(ea,4)))[0]; raw.pop(rt,0)
         elif op==50: v=mem.load(ea,8); raw[rt]=v; f[rt]=bf(v)
-        elif op==52: mem.store(ea,4,struct.unpack('>I',struct.pack('>f',f[rt]))[0])
+        elif op in(52,53):
+            mem.store(ea,4,struct.unpack('>I',struct.pack('>f',f[rt]))[0])
+            if op==53: g[ra]=ea
         elif op==54: mem.store(ea,8,raw.get(rt,fb(f[rt])) if rt in raw else fb(f[rt]))
         elif op==58: 
             ea=((g[ra] if ra else 0)+s(w&0xfffc,16))&0xffffffff
@@ -191,7 +203,7 @@ def run(img,fn,args,mem,limit=4000,fargs=(),calls=None,regs=None):
             elif xo==954: g[ra]=s(SS,8)&M; res=g[ra]
             elif xo==0: cmpset(rt>>2,s(A,64 if rt&1 else 32),s(B,64 if rt&1 else 32)); rc=0
             elif xo==32: k=M if rt&1 else 0xffffffff; cmpset(rt>>2,A&k,B&k); rc=0
-            elif xo in(6,103,359,231,487): vector(text_of(fn,pc),V,g,mem); rc=0
+            elif xo in(6,103,359,231,487,519,551,647,679): vector(text_of(fn,pc),V,g,mem); rc=0
             elif xo in(23,87,279,21): g[rt]=mem.load(((A if ra else 0)+B)&0xffffffff,{23:4,87:1,279:2,21:8}[xo]); rc=0
             elif xo in(151,215,407,149): mem.store(((A if ra else 0)+B)&0xffffffff,{151:4,215:1,407:2,149:8}[xo],SS); rc=0
             elif xo==535: f[rt]=struct.unpack('>f',struct.pack('>I',mem.load(((A if ra else 0)+B)&0xffffffff,4)))[0]; raw.pop(rt,0); rc=0

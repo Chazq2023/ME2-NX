@@ -106,6 +106,21 @@ before it is used and takes the component out of the whole tree when it is wrong
 written it watches the large lists between the parts of a frame, and the copies and file reads that go to them (`[tree]` in the
 log). The drop in the open wreck of run 9 was the recording build: run 8 had 30 frames a second there (22 to 27 ms a frame).
 
+**Run 10 (profile of run 9, link-time optimisation), the first long fights:** no crash, and the list was never found overwritten
+(`[tree]`: 0 wrong), so the cause of run 9's crash is still unknown. The fights drop to 45 to 57 ms a frame in places, with the GPU
+at 24 to 27 ms: three of the four cores are full (in a frame of 48 ms the render thread works 43, the sound engine 36, the drawing
+thread 32 and the XMA decoder 12), while the game's thread works 20 to 25. What was changed (not measured on the console yet):
+
+- **Garbage collections every 2 to 5 seconds**, 33 to 68 ms each, that delete nothing: the GUI manager [`sub_8273A090`] asks for one
+  each time it takes away a closed screen (the small ones of the HUD too). With 64 MB or more free the game's regular one, every
+  30 seconds, does it (`me2nx_levels.cpp`, `[screens]` in the log).
+- **A collection's helpers may use the game thread's core** while that thread only waits for them (`me2nx_gc_all_cores`).
+- **The sound engine (Wwise, thread `82E12D80`) mixed six channels** that were then folded to two. The game is told that the
+  speakers are stereo (`audio_speaker_config = 2`), and the mixing [`sub_82E40AD0`] and the resampling [`sub_82E4A188`, `sub_82E4A510`]
+  are native (`me2nx_sound.h`, `me2nx_native_sound`; the same samples as the game's code in `tools/tests/native_cpu`).
+
+Still open: "level scripts" of 25 to 28 ms every 5 to 8 seconds, and the game thread's longest frames (a log with "Full" of a fight).
+
 ## Looking into a problem
 
 As in ME1-NX: the options menu's "Logging", `LOG=1 bash tools/mac/build_switch.sh` for a test build,

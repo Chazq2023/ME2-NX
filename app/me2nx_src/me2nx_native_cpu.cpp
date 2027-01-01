@@ -2,7 +2,8 @@
 // engine is a later one, and each was found again in its code:
 //
 // - sub_827AFE00, Unreal's garbage collection. ME1-NX has the search for what is still used on several cores (55 to 60 ms on
-//   one). Mass Effect 2 does that itself: its search [sub_827C3168] shares the objects among four threads. Only timed here.
+//   one). Mass Effect 2 does that itself: its search [sub_827C3168] shares the objects among four threads. Here they only
+//   get more of the processor while it lasts.
 // - sub_827AF930, the deletion of what a collection found, a slice a frame. The game gives a slice 2 ms, but looks at the
 //   clock only every 100 places of the list, and not at all while it tells all objects that they will go (new in Mass
 //   Effect 2): here after every object, and the slice is smaller in a frame that is full.
@@ -37,6 +38,16 @@ REXCVAR_DEFINE_BOOL(me2nx_native_purge, true, "ME2/CPU",
 REXCVAR_DEFINE_BOOL(me2nx_native_lookups, true, "ME2/CPU",
                     "The game's searches for objects of a class and for names natively; off = the game's own code")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+REXCVAR_DEFINE_BOOL(me2nx_gc_all_cores, true, "ME2/CPU",
+                    "The threads that search for unused objects may use the main thread's core while it waits for them")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+#if REX_PLATFORM_SWITCH
+REXCVAR_DECLARE(bool, switch_main_core_spin);
+extern "C" void RexThreadSetAloneOnCore(bool alone);  // sdk/src/core/threading_posix.cpp
+extern "C" void RexSetGuestThreadBoost(uint32_t entry, int priority, uint32_t mask, bool on);  // sdk/src/system/xthread.cpp
+#endif
 
 REX_EXTERN(__imp__sub_827AFE00);  // UObject::CollectGarbage
 REX_EXTERN(__imp__sub_827AF930);  // UObject::IncrementalPurgeGarbage
@@ -125,12 +136,35 @@ constexpr uint32_t kLostByte = 11, kLost = 0x02;  // of an object's flags at +8:
 
 }  // namespace
 
-// void UObject::CollectGarbage(EObjectFlags keep, UBOOL full) [sub_827AFE00]: only timed.
+// The search for what is still used, done by four threads of the game's (entry 827BCB58), while its main thread waits for
+// each round of theirs. That thread has core 0 alone and the four share the other cores with everything else: in a fight the
+// 20 ms became 35 to 65 (run 10). Until the collection is over they may use core 0 too and go before the other game
+// threads; for that the waiting thread has to sleep between two looks, or the core would never be free.
+class HelpersFirst {
+ public:
+  explicit HelpersFirst(bool on) : on_(on && REXCVAR_GET(me2nx_gc_all_cores)) { Set(true); }
+  ~HelpersFirst() { Set(false); }
+
+ private:
+  void Set(bool begin) const {
+#if REX_PLATFORM_SWITCH
+    if (!on_) return;
+    RexThreadSetAloneOnCore(!begin && REXCVAR_GET(switch_main_core_spin));
+    RexSetGuestThreadBoost(0x827BCB58u, 0x3A, 0xF, begin);
+#endif
+  }
+  [[maybe_unused]] const bool on_;
+};
+
+// void UObject::CollectGarbage(EObjectFlags keep, UBOOL full) [sub_827AFE00].
 REX_HOOK_RAW(sub_827AFE00) {
   const me2nx::tick::Scope part(&ctx, me2nx::tick::kGc);
   const auto start = Clock::now();
   const bool full = ctx.r4.u32 != 0;
-  __imp__sub_827AFE00(ctx, base);
+  {
+    const HelpersFirst helpers(part.inside());
+    __imp__sub_827AFE00(ctx, base);
+  }
   REXLOG_INFO("[gc] {:.1f} ms{}, {} objects", MsSince(start), full ? " with the deletion" : "", Load(base, kObjects + 4));
 }
 

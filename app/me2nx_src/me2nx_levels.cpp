@@ -14,11 +14,18 @@
 // stay on the list while others are being loaded, and one that is wanted again is taken off it, still loaded.
 //
 // ME2-NX (2026-12-31): Mass Effect 2's functions are the same but for the fields' places. (On the Presidium, below, is ME1.)
+//
+// ME2-NX (2027-01-01): and it has one more that asks for a collection each time: UMassEffectGuiManager, when it takes away
+// the screens that were closed (sub_8273A090). It sets the clock of the regular one to its end, so that a collection comes
+// with the same frame. Small things on the screen come and go in a fight: in run 10 there was a collection every 2 to 5 s,
+// of 33 to 68 ms each, that deleted nothing. With room, the clock stays as it was, and the closed screen goes with the
+// regular one, as an area does.
 #include <bit>
 #include <cstdint>
 #include <string>
 #include <vector>
 
+#include <fmt/format.h>
 #include <rex/cvar.h>
 #include <rex/hook.h>
 #include <rex/logging.h>
@@ -34,6 +41,7 @@ REXCVAR_DEFINE_BOOL(me2nx_keep_levels, true, "ME2/CPU",
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 REX_EXTERN(__imp__sub_8259B188);  // collects when areas are to go
+REX_EXTERN(__imp__sub_8273A090);  // UMassEffectGuiManager: the closed screens go
 REX_EXTERN(__imp__sub_82C37060);  // GlobalMemoryStatus(MEMORYSTATUS*)
 
 namespace {
@@ -44,6 +52,10 @@ constexpr uint32_t kRoom = 64u << 20;  // bytes; the game itself collects before
 constexpr uint32_t kStreamingLevels = 704, kTimeSeconds = 776;
 constexpr uint32_t kPackageName = 60, kLoadedLevel = 68, kFlags = 96;
 constexpr uint32_t kAskedFor = 0x04000000u, kToGo = 0x02000000u;
+// UWorld: the time since the last collection and whether the next one deletes at once; the manager's list of screens
+constexpr uint32_t kWorld = 0x833C6090u, kSinceCollection = 388, kDeleteAtOnce = 392;
+constexpr uint32_t kScreens = 60, kScreenFlags = 60, kScreenGoes = 0x10000000u;
+constexpr uint32_t kObjectName = 44, kObjectClass = 52;
 
 uint32_t Load(const uint8_t* base, uint32_t va) {
   return __builtin_bswap32(*reinterpret_cast<const uint32_t*>(base + va));
@@ -66,6 +78,7 @@ uint32_t FreeMemory(PPCContext& ctx, uint8_t* base) {
 struct Kept {
   bool now = false;        // a collection is put off since the frame before
   uint32_t times = 0;
+  uint32_t screens = 0;  // the same for the screens that were closed
   std::vector<uint32_t> state;  // of each area, for the log
 };
 Kept g_kept;  // the game's thread's
@@ -120,4 +133,36 @@ REX_HOOK_RAW(sub_8259B188) {
   g_kept.now = false;
   ctx.r3.u64 = world, ctx.r4.u64 = to_go, ctx.r5.u64 = loading, ctx.r6.u64 = wanted, ctx.r7.u64 = forced;
   __imp__sub_8259B188(ctx, base);
+}
+
+// void UMassEffectGuiManager::(): takes the closed screens off its list, and asks for a collection for those that want one.
+REX_HOOK_RAW(sub_8273A090) {
+  static const bool keep = REXCVAR_GET(me2nx_keep_levels);
+  const uint32_t world = Load(base, kWorld), list = ctx.r3.u32 + kScreens;
+  if (!keep || !world) return __imp__sub_8273A090(ctx, base);
+  const uint32_t since = Load(base, world + kSinceCollection), at_once = Load(base, world + kDeleteAtOnce);
+  std::string names;
+  if (me2nx::logging::On()) {
+    const uint32_t screens = Load(base, list), count = Load(base, list + 4);
+    for (uint32_t i = 0; i < count && count < 256; ++i) {
+      const uint32_t screen = Load(base, screens + 4 * i);
+      if (!screen || !(Load(base, screen + kScreenFlags) & kScreenGoes)) continue;
+      names += ' ' + Name(base, screen + kObjectName) + " (" + Name(base, Load(base, screen + kObjectClass) + kObjectName) + ')';
+    }
+  }
+  __imp__sub_8273A090(ctx, base);
+  const bool asked = Load(base, world + kSinceCollection) != since;
+  const uint32_t free = asked ? FreeMemory(ctx, base) : 0;
+  const bool wait = asked && free >= kRoom;
+  if (wait) {
+    Store(base, world + kSinceCollection, since);
+    Store(base, world + kDeleteAtOnce, at_once);
+    ++g_kept.screens;
+  }
+  if (!names.empty()) {
+    REXLOG_INFO("[screens] closed:{}; {}", names,
+                wait    ? fmt::format("a collection waits for the regular one, {} MB free, {} times so far", free >> 20, g_kept.screens)
+                : asked ? "a collection follows"
+                        : "no collection asked for");
+  }
 }

@@ -42,6 +42,12 @@ REXCVAR_DEFINE_INT32(audio_volumemask_sleep_us, 0, "Audio",
                      "to a scheduler slice and was measured at ~11 % of the mixer thread's wall time. 0 = no sleep; "
                      "1 = the original behaviour");
 
+// ME2-NX (2027-01-01): what the console says about its speakers. A game's sound engine mixes for each of them (Wwise every
+// sound heard, in a fight most of a core), and the Switch output folds six into two at the end: a game that has a stereo
+// mode of its own saves that. Bits as in the XDK: 1 analog surround, 2 analog stereo, 4 analog mono, 0x10000 Dolby Digital.
+REXCVAR_DEFINE_UINT32(audio_speaker_config, 0x00010001, "Audio",
+                      "The answer to XAudioGetSpeakerConfig: 0x10001 = six speakers, 2 = stereo")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_INT32(audio_dump_s, 0, "Audio",
                      "Diagnostic: seconds of the audio the game delivers (6 channels, before the "
                      "driver) that are saved to audio_dump_<client>.wav next to the executable; "
@@ -185,7 +191,7 @@ namespace rex::kernel::xboxkrnl {
 using namespace rex::system;
 
 u32 XAudioGetSpeakerConfig_entry(mapped_u32 config_ptr) {
-  *config_ptr = 0x00010001;
+  *config_ptr = REXCVAR_GET(audio_speaker_config);
   return X_ERROR_SUCCESS;
 }
 

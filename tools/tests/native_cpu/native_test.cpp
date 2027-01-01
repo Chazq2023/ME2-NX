@@ -3,6 +3,9 @@
 #include "../../../app/me2nx_src/me2nx_native_cpu.cpp"
 REX_HOOK_RAW(sub_8253A830);  // app/me2nx_src/me2nx_native_bones.cpp, compiled beside this file
 REX_HOOK_RAW(sub_82555668);
+REX_HOOK_RAW(sub_82E40AD0);  // app/me2nx_src/me2nx_native_sound.cpp
+REX_HOOK_RAW(sub_82E4A188);
+REX_HOOK_RAW(sub_82E4A510);
 REX_HOOK_RAW(sub_8254C078);  // app/me2nx_src/me2nx_native_shadows.cpp
 REX_HOOK_RAW(sub_8255BDE8);
 REX_HOOK_RAW(sub_8249B9D8);
@@ -45,6 +48,7 @@ PPCFunc* rex::runtime::ResolveIndirectFunction(uint32_t address) {
 GAME(827AFE00) GAME(827AF930) GAME(827A2680) GAME(8249B988) GAME(822B0F58) GAME(82C39310) GAME(823362B8) GAME(822C1E88)
 GAME(8279C5E8) GAME(82D55AA0) GAME(8253A830) GAME(825399E0) GAME(82555668) GAME(825B2100) GAME(822C1CC0)
 GAME(8254C078) GAME(8255BDE8) GAME(8249B9D8) GAME(82615420) GAME(82348BB0)
+GAME(82E40AD0) GAME(82E4A188) GAME(82E4A510)
 #undef GAME
 #define GAME(address) \
   extern "C" void sub_##address(PPCContext& ctx, uint8_t* base) { Fixed<0x##address##u>(ctx, base); }
@@ -61,6 +65,9 @@ extern "C" int native(uint32_t address, uint8_t* base, PPCContext* ctx) {
     case 0x82D55A00: sub_82D55A00(*ctx, base); return 1;
     case 0x8253A830: sub_8253A830(*ctx, base); return 1;
     case 0x82555668: sub_82555668(*ctx, base); return 1;
+    case 0x82E40AD0: sub_82E40AD0(*ctx, base); return 1;
+    case 0x82E4A188: sub_82E4A188(*ctx, base); return 1;
+    case 0x82E4A510: sub_82E4A510(*ctx, base); return 1;
     case 0x8254C078: sub_8254C078(*ctx, base); return 1;
     case 0x8255BDE8: sub_8255BDE8(*ctx, base); return 1;
     case 0x8249B9D8: sub_8249B9D8(*ctx, base); return 1;
