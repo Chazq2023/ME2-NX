@@ -65,11 +65,32 @@ disc's files are in the one folder, so nobody is asked for a disc. Not played ye
 | Object and name lookups, the purge, the copies (`me2nx_native_cpu.cpp`) | found; tested against the game's own code |
 | Memory fetched ahead (`tools/fetch_ahead.py`) | 27 places; streaming after the first profile |
 | Shadows of characters (`me2nx_native_shadows.cpp`), new in Mass Effect 2 | shadow volumes made by the drawing thread for each light and character: `8254C078`, the mesh bent by the processor `8255BDE8` (now once a frame, not once a light), which triangles face the light `8255BC98` |
+| Umbra's questions (`me2nx_umbra_history.h`, `me2nx_occlusion.cpp`), new in Mass Effect 2 | a view `8274AF88`, the walk `82DE8DF8`, the oldest answer `82DE3AE0`, the engine's callbacks `82748C08` |
 | Threads | the game's thread `82857148` ("Main Thread", started by `828573B0`), rendering and pool threads `827BD330` |
 | Garbage collection's marking, Scaleform's glyph packer, property names | not taken over: ME2's are other code; to be looked at if a profile shows them |
 
 `tools/tests/native_cpu`: `native_test.py` runs the game's own code (in an interpreter) and the native file on the same memory
 and compares; `planted.py` checks that it notices mistakes. Both pass (2026-12-31). The other tests are in `tools/tests`.
+
+## Speed
+
+Handheld at 1326 / 537 MHz; the GPU has 21 to 26 ms of work in the slow places, the drawing thread is what is late.
+
+| Run | Build | The Illusive Man's room, three times 10 s |
+| :--- | :--- | :--- |
+| 3 | without link-time optimisation | 25.4, 27.8, 28.2 frames a second |
+| 6 | with it; shadow volumes in native code | 23.8, 28.5, 27.1 |
+
+What run 6's stack samples ("Logging": Full, `tools/stack_tree.py`) say about its slow places (2027-01-01):
+
+- **The drawing thread slept 2 to 6 ms of each frame.** Umbra tells the engine when it has nothing to do but wait for
+  answers, and the engine calls `Sleep(0)`. The console goes on at once; here a thread of that priority sleeps 0.1 ms. Left
+  out inside Umbra.
+- **Late answers drew what is behind walls.** Umbra wants the GPU's answers in the same frame. 30 to 46 a frame came too late
+  and were "visible", while 97 of 100 answers that came were "hidden"; a group of ten is then asked for one by one, late
+  again. Now each object's last answers are kept, and a late one is "hidden" when the object was hidden eight times in a row
+  and the camera has not jumped (`me2nx_umbra_history`; `tools/tests/umbra_history` has the rules and a model). Something
+  that comes into view can be a frame late, two at most.
 
 ## Looking into a problem
 

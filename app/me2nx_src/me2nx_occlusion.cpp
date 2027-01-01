@@ -90,6 +90,7 @@
 #include "me2nx_flare_counts.h"
 #include "me2nx_occlusion_history.h"
 #include "me2nx_skeletons.h"
+#include "me2nx_umbra_history.h"
 
 REXCVAR_DEFINE_BOOL(me2nx_occlusion_queries, true, "ME2/Renderer",
                     "Real occlusion queries for the game's occlusion culling (host queries around the query's draws); off = "
@@ -117,6 +118,10 @@ REXCVAR_DEFINE_BOOL(me2nx_occlusion_steady_hidden, true, "ME2/Renderer",
 REXCVAR_DEFINE_BOOL(me2nx_occlusion_async, true, "ME2/Renderer",
                     "A reader that does not wait gets 'no result yet' (S_FALSE) while its query's GPU result is not "
                     "written, as on the console; off: 'visible' at once")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(me2nx_umbra_history, true, "ME2/Renderer",
+                    "A late answer to one of Umbra's questions: hidden when its objects were hidden in the last frames, "
+                    "instead of visible (me2nx_umbra_history.h); and no sleep while Umbra waits for answers")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_INT32(me2nx_occlusion_async_ms, 100, "ME2/Renderer",
                      "After this long without a result for a query, a reader that does not wait gets 'visible' (ms)")
@@ -295,6 +300,16 @@ std::atomic<bool> g_waits_short{false};
 constexpr int64_t kShortWaitUs = 500;
 
 me2nx::OcclusionHistory g_history;  // the scene's objects; UE3's rendering thread only
+
+// Umbra's question of the read that runs now: its objects.
+struct UmbraObjects {
+  uint32_t object[10];
+  uint32_t count = 0;
+};
+me2nx::UmbraHistory g_umbra;                              // UE3's rendering thread only
+thread_local const UmbraObjects* t_umbra = nullptr;       // set around Umbra's own reads
+thread_local uint32_t t_in_umbra = 0;                     // inside Umbra's walk through the scene
+std::atomic<uint64_t> st_umbra_cuts{0}, st_umbra_naps{0};  // camera jumps; sleeps left out
 
 thread_local uint32_t t_object = 0;    // the object (its component) the waiting read asks about, 0 = not said
 thread_local uint32_t t_flares = 0;    // the view whose lens flares' lights are read, 0 = none
@@ -493,6 +508,10 @@ Reply Answer(uint32_t query) {
         }
         if (object)
           g_history.Answered(object, frame, seq, sum != 0, EarlierAnswer);
+        // A group that is visible says nothing about each of its objects: Umbra asks for them alone next.
+        if (t_umbra && (!sum || t_umbra->count == 1))
+          for (uint32_t i = 0; i < t_umbra->count; ++i)
+            g_umbra.Answered(t_umbra->object[i], issued, sum != 0, EarlierAnswer);
         if (wait == 0)
           ClearNoResult(query);
         if (QuerySlot* slot = FindQuerySlot(query, false))
@@ -501,7 +520,22 @@ Reply Answer(uint32_t query) {
         return {GuestCount(sum, double(r.scale.load(std::memory_order_relaxed))), false, true};
       }
     }
-    // Not written yet.
+    // Not written yet. Umbra asks when it has nothing else to do: hidden, when all of the question's objects were. Otherwise
+    // as any reader: "no result yet" once (Umbra then draws the colour of what it has found so far), and then visible.
+    if (t_umbra && t_umbra->count) {
+      bool hidden = true;
+      for (uint32_t i = 0; hidden && i < t_umbra->count; ++i)
+        hidden = g_umbra.Hidden(t_umbra->object[i], frame, EarlierAnswer);
+      if (hidden || t_umbra->count == 1)
+        for (uint32_t i = 0; i < t_umbra->count; ++i)
+          g_umbra.Late(t_umbra->object[i], issued, seq);
+      if (hidden) {
+        ClearNoResult(query);
+        st_late_age[age_slot].fetch_add(1, std::memory_order_relaxed);
+        CountRead(reader, kSteadyHidden);
+        return {0, false};
+      }
+    }
     if (may_ask_later && AsksAgain(query, seq, frame)) {
       may_ask_later = false;
       ClearNoResult(query);
@@ -634,7 +668,8 @@ void Report() {
               "{} ready by age in frames 0/1/2/3+: {}/{}/{}/{}, not ready {}/{}/{}/{}; late reads' issue before: {} "
               "written, {} not yet, {} none; waited {} times, {:.1f} ms; {:.1f} a frame asked again in the same frame; "
               "{} issues inside a recorded command buffer (not answered from the GPU); lens flares a frame: {:.1f} "
-              "measured, {:.1f} late (their last count), {:.1f} not measured yet",
+              "measured, {:.1f} late (their last count), {:.1f} not measured yet; Umbra: {} camera jumps, {:.1f} sleeps a "
+              "frame left out",
               double(now - prev) / 1e6, frames, per_frame(begun), per_frame(draws), per_frame(reads),
               per_frame(outcome_total[kGpuVisible]), per_frame(outcome_total[kGpuHidden]),
               answered ? 100.0 * double(outcome_total[kGpuHidden]) / double(answered) : 0.0, readers, ready[0],
@@ -647,7 +682,42 @@ void Report() {
               st_recording.exchange(0, std::memory_order_relaxed),
               per_frame(st_flares[0].exchange(0, std::memory_order_relaxed)),
               per_frame(st_flares[1].exchange(0, std::memory_order_relaxed)),
-              per_frame(st_flares[2].exchange(0, std::memory_order_relaxed)));
+              per_frame(st_flares[2].exchange(0, std::memory_order_relaxed)),
+              st_umbra_cuts.exchange(0, std::memory_order_relaxed),
+              per_frame(st_umbra_naps.exchange(0, std::memory_order_relaxed)));
+}
+
+bool UmbraHistoryOn() {
+  static const bool on = REXCVAR_GET(me2nx_umbra_history);
+  return on && Enabled();
+}
+
+// What one of Umbra's questions is about. An item: +12 its kind (0 an object, 1 a place of Umbra's tree, 2 a group), +16 the
+// object's number, +20 the place (+8 its number) or the group (up to ten items, +40 how many).
+void ReadUmbraItem(const uint8_t* base, uint32_t item, UmbraObjects& out) {
+  const auto add = [&](uint32_t one) {
+    const uint32_t kind = LoadBE(base, one + 12);
+    if (kind > 1)
+      return false;
+    const uint32_t number = kind == 0 ? LoadBE(base, one + 16) : LoadBE(base, LoadBE(base, one + 20) + 8);
+    out.object[out.count++] = (number << 2) | (kind << 1) | 1;
+    return true;
+  };
+  out.count = 0;
+  if (!item)
+    return;
+  if (LoadBE(base, item + 12) != 2) {
+    add(item);
+    return;
+  }
+  const uint32_t group = LoadBE(base, item + 20), count = LoadBE(base, group + 40);
+  if (count > 10)
+    return;
+  for (uint32_t i = 0; i < count; ++i)
+    if (const uint32_t one = LoadBE(base, group + i * 4); !one || !add(one)) {
+      out.count = 0;
+      return;
+    }
 }
 
 // The samples of a pixel the engine's read divides by: its table (4, 2, 2, 2, 1) at the scene's mode (1). The renderer
@@ -706,6 +776,9 @@ REX_EXTERN(__imp__sub_82A805A0);
 REX_EXTERN(__imp__sub_827CEEA0);
 REX_EXTERN(__imp__sub_82697138);
 REX_EXTERN(__imp__sub_82696C08);
+REX_EXTERN(__imp__sub_8274AF88);
+REX_EXTERN(__imp__sub_82DE3AE0);
+REX_EXTERN(__imp__sub_82C39310);
 
 // IDirect3DQuery9::Issue(query, flags) [sub_82A80318]. Its direct callers call it through this hook
 // because tools/direct_calls.py sees its address here (post-codegen: python3 tools/direct_calls.py --redo).
@@ -810,4 +883,48 @@ BANJO_RENUT_HOOK_RAW(sub_82696C08) {
   __imp__sub_82696C08(ctx, base);
   t_flares = 0;
   t_object = object;
+}
+
+// The scene by Umbra, for one view [sub_8274AF88(the view's number, the view, ...)]. The view: +4 its state (the same one every
+// frame), +64 the view matrix (its third column is where the camera looks), +384 where it is.
+BANJO_RENUT_HOOK_RAW(sub_8274AF88) {
+  if (!UmbraHistoryOn()) {
+    __imp__sub_8274AF88(ctx, base);
+    return;
+  }
+  const uint32_t view = ctx.r4.u32;
+  const auto at = [&](uint32_t offset) { return std::bit_cast<float>(LoadBE(base, view + offset)); };
+  const float eye[3] = {at(384), at(388), at(392)}, forward[3] = {at(72), at(88), at(104)};
+  if (g_umbra.Camera(LoadBE(base, view + 4), eye, forward))
+    st_umbra_cuts.fetch_add(1, std::memory_order_relaxed);
+  ++t_in_umbra;
+  __imp__sub_8274AF88(ctx, base);
+  --t_in_umbra;
+}
+
+// Umbra: whether the answer to the oldest of its questions is there [sub_82DE3AE0(the walk: +416 the questions, +424 the
+// oldest's number, +428 the one after the newest)].
+BANJO_RENUT_HOOK_RAW(sub_82DE3AE0) {
+  if (!t_in_umbra || t_umbra) {
+    __imp__sub_82DE3AE0(ctx, base);
+    return;
+  }
+  const uint32_t walk = ctx.r3.u32, oldest = LoadBE(base, walk + 424);
+  UmbraObjects objects;
+  if (oldest != LoadBE(base, walk + 428))
+    ReadUmbraItem(base, LoadBE(base, LoadBE(base, walk + 416) + oldest * 4), objects);
+  t_umbra = &objects;
+  __imp__sub_82DE3AE0(ctx, base);
+  t_umbra = nullptr;
+}
+
+// Sleep(ms) [sub_82C39310]. The engine answers Umbra's "the processor is idle" with Sleep(0). On the console that is over at
+// once; here a thread of this priority sleeps 0.1 ms, 20 to 35 times a frame (run 4: 2.3 to 3.5 ms of each), and the answer
+// is not waited for anyway.
+BANJO_RENUT_HOOK_RAW(sub_82C39310) {
+  if (t_in_umbra && ctx.r3.u32 == 0) {
+    st_umbra_naps.fetch_add(1, std::memory_order_relaxed);
+    return;
+  }
+  __imp__sub_82C39310(ctx, base);
 }

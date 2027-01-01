@@ -24,7 +24,7 @@ def symbols(elf):
         parts = line.split(' ', 2)
         if len(parts) == 3 and parts[1] in 'tTwW':
             addrs.append(int(parts[0], 16))
-            names.append(parts[2].split('(')[0].replace('__imp__', ''))
+            names.append(parts[2].replace('(anonymous namespace)::', '').split('(')[0].replace('__imp__', ''))
     return addrs, names
 
 
