@@ -81,6 +81,7 @@ Handheld at 1326 / 537 MHz; the GPU has 21 to 26 ms of work in the slow places, 
 | 3 | without link-time optimisation | 25.4, 27.8, 28.2 frames a second |
 | 6 | with it; shadow volumes in native code | 23.8, 28.5, 27.1 |
 | 7 | no sleep inside Umbra; the first try with its late answers | 25.8, 28.9 |
+| 8 | late answers in Umbra's memory; the mirror at half rate while slow | 28.8 (while it loads), 30.1, 30.0 |
 
 What run 6's stack samples ("Logging": Full, `tools/stack_tree.py`) say about its slow places (2027-01-01):
 
@@ -94,7 +95,7 @@ What run 6's stack samples ("Logging": Full, `tools/stack_tree.py`) say about it
   waited for eight "hidden" in a row; asked every ninth frame, no object ever got there. Now a late answer is written
   into Umbra's own memory before it goes through the scene again (`me2nx_umbra_history.h`, `sub_82DE8DF8`), so Umbra asks
   about that object in each frame from then on, and after three "hidden" in a row late answers are "hidden". What comes
-  into view is a frame late, two at most. `tools/tests/umbra_history` has the rules and a model of Umbra's schedule.
+  into view is a frame late, two at most. Run 8: of some 470 objects in view at the first fights 313 hidden. `tools/tests/umbra_history` has the rules and a model of Umbra's schedule.
 - **The mirror in the floor** goes through the room once more: 14.5 of the 39 ms. While frames with such a picture take more
   than 31.5 ms it is drawn in every second frame (`me2nx_capture_half_rate`, `me2nx_capture_rate.h`, `[captures]`).
 
