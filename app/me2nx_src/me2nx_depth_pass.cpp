@@ -15,12 +15,14 @@
 #include <bit>
 #include <chrono>
 #include <cstdint>
+#include <vector>
 
 #include <rex/cvar.h>
 #include <rex/hook.h>
 #include <rex/logging.h>
 #include <rex/ppc.h>
 
+#include "me2nx_passes.h"  // the next meshes' memory ahead
 #include "sa2_capture.h"  // g_sa2_game_frames: counted at each Swap
 
 REXCVAR_DEFINE_INT32(me2nx_depth_pass_min_size, 50, "ME2/CPU",
@@ -67,6 +69,43 @@ bool SmallMesh(const uint8_t* base, uint32_t element) {
   return small;
 }
 
+// The list for the look ahead: the pass's fixed meshes, but those that will be left out. Each step of the way to an object's
+// record is asked for at all the meshes before the next one is made.
+void LookAt(const uint8_t* base, uint32_t scene, uint32_t group, me2nx::ahead::LookAhead& list) {
+  using namespace me2nx::ahead;
+  struct Found {
+    uint32_t entry, link, object;
+    Kind kind;
+  };
+  thread_local std::vector<Found> found;
+  found.clear();
+  const uint32_t lists = scene + 308 * group;
+  const MeshList kLists[] = {{lists + 48, 28, 80, 16, {104, true}},
+                             {lists + 76, 36, 88, 16, {112, false}},
+                             {lists + 104, 36, 88, 16, {112, false}}};
+  for (const MeshList& of : kLists)
+    ForEach(base, of, [&](uint32_t entry, uint32_t link) {
+      Ask(base, entry);
+      found.push_back({entry, link, 0, of.kind});
+    });
+  if (t_pass.objects) {
+    for (const Found& f : found) Ask(base, me2nx::ahead::Load(base, f.entry + 4) + 216);
+    for (Found& f : found)
+      if ((f.object = me2nx::ahead::Load(base, me2nx::ahead::Load(base, f.entry + 4) + 216))) Ask(base, f.object + 32);
+    for (const Found& f : found)
+      if (f.object) Ask(base, t_pass.objects + me2nx::ahead::Load(base, f.object + 32) * 56, 56);
+  }
+  for (const Found& f : found)
+    if (!t_pass.objects || !Small(base, f.object)) list.Add(f.entry, f.link, f.kind);
+}
+
+// The pass itself, with the look ahead.
+void Draw(PPCContext& ctx, uint8_t* base, uint32_t scene, uint32_t group) {
+  me2nx::ahead::LookAhead* const list = me2nx::ahead::Begin();
+  if (list) LookAt(base, scene, group, *list);
+  me2nx::ahead::Draw(list, me2nx::ahead::kDepth, ctx, base, __imp__sub_82748568);
+}
+
 void Report() {
   using Clock = std::chrono::steady_clock;
   static Clock::time_point last = Clock::now();
@@ -90,7 +129,7 @@ REX_HOOK_RAW(sub_82748568) {
   // FSceneView: +384 where it is, its fourth number above 0 for a view from a point; +496 how much nearer its zoom brings things.
   const float zoom = LoadF(base, view + 496);
   if (smallest <= 0.0f || group != 1 || !(LoadF(base, view + 396) > 0.0f) || !(zoom > 0.0f)) {
-    __imp__sub_82748568(ctx, base);
+    Draw(ctx, base, scene, group);
     return;
   }
   for (int i = 0; i < 3; ++i) t_pass.eye[i] = LoadF(base, view + 384 + 4 * i);
@@ -107,7 +146,7 @@ REX_HOOK_RAW(sub_82748568) {
   }
   Store(base, walk + kMoving + 4, kept);
   t_pass.drawn += kept, t_pass.left_out += count - kept;
-  __imp__sub_82748568(ctx, base);
+  Draw(ctx, base, scene, group);
   t_pass.objects = 0;
   Report();
 }

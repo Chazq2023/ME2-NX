@@ -39,6 +39,8 @@
 extern "C" void RexSwitchPerfHitch(uint64_t start, uint64_t end);
 // The same file: the busiest threads since the previous call.
 extern "C" void RexSwitchPerfThreadsSince(char *out, size_t size, double min_ms);
+// The same file: where the time of the game's two most important threads went since the previous call.
+extern "C" bool RexSwitchPerfWatched(int which, double ms[5]);
 #endif
 
 // sdk/src/kernel/xboxkrnl/xboxkrnl_io.cpp: the game's file IO totals since the start.
@@ -78,6 +80,7 @@ struct State {
   double recent[6] = {};
   uint32_t frames = 0, over34 = 0, over50 = 0, over67 = 0, over100 = 0, over250 = 0, spikes = 0, spikes_dropped = 0;
   double worst = 0.0, work_sum = 0.0;
+  double watched[2][5] = {};  // the main thread's and the drawing thread's time (Watched)
 };
 State g_state;  // the Swap's thread only
 
@@ -121,6 +124,14 @@ void CountFrame(Clock::time_point now, double frame_ms) {
   c.worst = 0.0;
 }
 
+// ME2-NX (2027-01-01): the clock, ran, waited for locks, for events, asleep [RexSwitchPerfWatched]; what is left of the clock the
+// thread was ready and had no core: something before it in the queue ran there.
+std::string Watched(const double ms[5], double scale) {
+  return fmt::format("ran {:.1f}, waited for locks {:.1f}, for events {:.1f}, slept {:.1f}, ready without a core {:.1f}",
+                     ms[1] * scale, ms[2] * scale, ms[3] * scale, ms[4] * scale,
+                     std::max(0.0, ms[0] - ms[1] - ms[2] - ms[3] - ms[4]) * scale);
+}
+
 void OnFrame(double work_ms, double sleep_ms) {
   static const int32_t spike_ms = REXCVAR_GET(me2nx_diag_spike_ms);
   State &s = g_state;
@@ -132,10 +143,15 @@ void OnFrame(double work_ms, double sleep_ms) {
   const auto shaders = banjo::renut_gpu::deko3d::ShaderReadTotals();
   const auto builds = renut::gpu::RenderThreadBuildTotals();
   char threads[320] = "";
+  double watched[2][5] = {};
 #if REX_PLATFORM_SWITCH
   static const bool spike_threads = REXCVAR_GET(me2nx_diag_spike_threads);
-  if (spike_threads || me2nx::logging::On())
+  if (spike_threads || me2nx::logging::On()) {
     RexSwitchPerfThreadsSince(spike_ms > 0 && work_ms >= double(spike_ms) ? threads : nullptr, sizeof(threads), 2.0);
+    for (int t = 0; t < 2; ++t)
+      if (RexSwitchPerfWatched(t, watched[t]))
+        for (int i = 0; i < 5; ++i) s.watched[t][i] += watched[t][i];
+  }
 #endif
   if (!s.init) {
     s.init = true;
@@ -167,13 +183,14 @@ void OnFrame(double work_ms, double sleep_ms) {
         REXLOG_INFO("[spike] frame {}: {:.1f} ms Swap to Swap (paced {:.1f}; frames before:{}); since the previous "
                     "Swap: file reads {} ({:.1f} KB, {:.1f} ms inside the SD calls, all threads), opens {} ({:.1f} ms); "
                     "shaders unpacked {}, compiled {}; pipelines built by the render thread {} ({:.1f} ms); GPU {:.1f} "
-                    "ms; busy threads (ms):{}",
+                    "ms; busy threads (ms):{}; the main thread {}; the drawing thread {}",
                     g_sa2_game_frames.load(std::memory_order_relaxed), work_ms, sleep_ms, before,
                     io.reads - s.io.reads, double(io.bytes - s.io.bytes) / 1024.0,
                     double(io.us_reads - s.io.us_reads) / 1000.0, io.opens - s.io.opens,
                     double(io.us_opens - s.io.us_opens) / 1000.0, shaders.unpacked - s.shaders.unpacked,
                     shaders.compiled - s.shaders.compiled, builds.count - s.builds.count,
-                    double(builds.ns - s.builds.ns) / 1e6, banjo::renut_gpu::QuickGpuFrameMs(), threads);
+                    double(builds.ns - s.builds.ns) / 1e6, banjo::renut_gpu::QuickGpuFrameMs(), threads,
+                    Watched(watched[0], 1.0), Watched(watched[1], 1.0));
       } else {
         ++s.spikes_dropped;
       }
@@ -198,6 +215,10 @@ void OnFrame(double work_ms, double sleep_ms) {
               io.reads - s.w_io.reads, double(io.bytes - s.w_io.bytes) / 1048576.0,
               double(io.us_reads - s.w_io.us_reads) / 1000.0, io.opens - s.w_io.opens,
               double(io.us_opens - s.w_io.us_opens) / 1000.0);
+  if (s.frames && s.watched[1][0] > 0.0)
+    REXLOG_INFO("[threads] a frame (ms): the main thread {}; the drawing thread {}", Watched(s.watched[0], 1.0 / s.frames),
+                Watched(s.watched[1], 1.0 / s.frames));
+  std::fill(&s.watched[0][0], &s.watched[0][0] + 10, 0.0);
   s.window_start = now;
   s.w_io = io;
   s.frames = s.over34 = s.over50 = s.over67 = s.over100 = s.over250 = s.spikes = s.spikes_dropped = 0;

@@ -28,6 +28,7 @@ REXCVAR_DEFINE_BOOL(me2nx_diag_tick, false, "ME2/Diagnostics",
                     "(over 30 ms) and for the average of every 10 s")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+extern "C" void RexSwitchPerfWatchThisThread(int which);  // sdk/src/ui/switch_perf.cpp
 extern std::atomic<uint64_t> g_sa2_game_frames;  // src/sa2_capture.cpp: counted at each Swap
 
 REX_EXTERN(__imp__sub_828559E0);  // FEngineLoop::Tick
@@ -113,6 +114,9 @@ void Tell(const State& s, double work) {
 
 // void FEngineLoop::Tick() [sub_828559E0]
 REX_HOOK_RAW(sub_828559E0) {
+#if REX_PLATFORM_SWITCH
+  RexSwitchPerfWatchThisThread(0);  // once: for the [threads] and [spike] lines
+#endif
   State& s = g_state;
   std::fill(s.ms, s.ms + kParts, 0.0);
   ++s.ticks;

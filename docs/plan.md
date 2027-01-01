@@ -170,6 +170,25 @@ movie anew and runs its scripts [`sub_82738190`, `sub_827387D8`, `sub_82B15FC8`]
 fights and panels in it should make the interpreter faster. Others: a collection (34 to 64 ms), textures made when an area is seen
 for the first time (`createTexture`: 31 ms in one frame).
 
+**Run 14 (that build, logging on, no stacks):** no crash, nothing from the memory guard, the sound and the minigame are right. Left: **fights
+in wide areas, 24 to 27 frames a second** (the shuttle bay, 13:24:07 to :26). 3,058 draws a frame; the thread that draws runs 33 to 42 ms in
+the slow frames, which take 45 to 60; the GPU 25, the render thread 26 and up to 55. The panels' flicker was not the lost marks: the log
+has none. Found, and changed for the next run (not measured on the console yet):
+
+- **Lamps drew what they do not light.** After the scene in colour each lamp draws every object it may reach once more: some 1,100 draws
+  and 11 of 37 ms in run 11. The game asks only whether two balls touch [`sub_82688BF8`]. Now the object's box is tested against the
+  lamp's ball and cone, where the player sees them (`me2nx_light_reach.h`, `me2nx_light_pass.cpp`, `[me2nx-lights]`). The picture is the same:
+  the lamp shaders discard what is beyond the radius and multiply by 0 outside the cone. `tools/tests/light_reach` looks for an object
+  left out wrongly.
+- **The physics waited behind the sound.** A mistake of run 11's changes: both were put on core 3 at one priority, and the main thread
+  waits for the physics [`sub_8302CFD0`]. Its turn took more than 33 ms in 60 of 252 frames, with only 27 ms of work (17 of 261
+  before). The physics go first there now (`me2nx_physics_first`).
+- **The thread that draws mostly waits for memory:** 24 of its 37 ms are spent on loads (run 11). The lists of fixed meshes are known
+  before a pass begins, so the next ones' memory is asked for while one is drawn (`me2nx_look_ahead.{h,cpp}`, `me2nx_passes.h`,
+  `tools/tests/look_ahead`). `[me2nx-ahead]` says what a mesh costs with and without it: with the log on, one frame in 32 goes without.
+- New in the log: `[threads]` and `[spike]` say of the main thread and the one that draws how long they ran, waited for locks and events,
+  slept, and were ready without a core.
+
 ## Looking into a problem
 
 As in ME1-NX: the options menu's "Logging", `LOG=1 bash tools/mac/build_switch.sh` for a test build,

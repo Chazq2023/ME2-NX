@@ -6,6 +6,7 @@
 #include <rex/ppc.h>
 
 #include "me2nx_material.h"
+#include "me2nx_passes.h"
 
 REXCVAR_DEFINE_BOOL(me2nx_native_material, true, "ME2/CPU",
                     "A material's constants and textures are set in native code; off = the game's own")
@@ -79,18 +80,20 @@ REX_HOOK_RAW(sub_825DD2C0) {
   const uint32_t frame = stack - 160, scratch = frame + 96;
   Store(base, frame, stack);
   ctx.r1.u64 = frame;
+  const auto call = [&](uint32_t object, uint32_t offset, uint32_t a, uint32_t b) {
+    PPCFunc* const function = Virtual(base, object, offset);
+    ctx.r3.u64 = object, ctx.r4.u64 = a, ctx.r5.u64 = b;
+    function(ctx, base);
+    return ctx.r3.u32;
+  };
   SetMaterial(
-      base, parameters, context, scratch,
-      [&](uint32_t object, uint32_t offset, uint32_t a, uint32_t b) {
-        PPCFunc* const function = Virtual(base, object, offset);
-        ctx.r3.u64 = object, ctx.r4.u64 = a, ctx.r5.u64 = b;
-        function(ctx, base);
-        return ctx.r3.u32;
-      },
+      base, parameters, context, scratch, call,
       [&](uint32_t sampler, uint32_t filters, uint32_t texture) { Texture(ctx, base, sampler, filters, texture); },
       [&](uint32_t scene_parameters, uint32_t view) {
         ctx.r3.u64 = scene_parameters, ctx.r4.u64 = view, ctx.r5.u64 = 0;
         __imp__sub_826A3A88(ctx, base);
       });
+  if (me2nx::ahead::Notes* const notes = me2nx::ahead::Writing())
+    DescribeMaterial(base, parameters, context, scratch, call, [&](uint32_t from, uint32_t bytes) { notes->Note(from, bytes); });
   ctx.r1.u64 = stack;
 }

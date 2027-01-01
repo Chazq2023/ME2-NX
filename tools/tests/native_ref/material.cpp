@@ -140,6 +140,11 @@ void MaterialCase() {
                   [&](uint32_t s, uint32_t f, uint32_t t) { if (!SetTexture(B, s, f, t)) std::exit(1); },
                   [&](uint32_t p, uint32_t v) { Store(B, kDev + 0x7000, Load(B, kDev + 0x7000) + (p ^ v)); });
     });
+    // What the look ahead writes down of it: reads only, and never something that is not there.
+    uint32_t noted = 0;
+    DescribeMaterial(B, parameters, context, kStack - 64, [&](uint32_t o, uint32_t at, uint32_t a, uint32_t b) { return Call(B, o, at, a, b); },
+                     [&](uint32_t, uint32_t bytes) { noted += bytes; });
+    if (!noted) std::printf("nothing noted\n"), std::exit(1);
     Same("a material");
   }
   for (uint32_t s = 0; s < 26; ++s) Both(kDev + (s + 3138) * 4, 0);  // the next case has other textures

@@ -98,9 +98,30 @@ Result __real_nwindowQueueBuffer(NWindow* nw, s32 slot, const NvMultiFence* fenc
 Result __real_bqDequeueBuffer(Binder* b, bool async, u32 width, u32 height, s32 format, u32 usage, s32* buf,
                               NvMultiFence* fence);
 void __real_svcSleepThread(s64 nano);
+Result __real_svcArbitrateLock(u32 wait_tag, u32* tag_location, u32 self_tag);
+Result __real_svcWaitProcessWideKeyAtomic(u32* key, u32* tag_location, u32 self_tag, u64 timeout_ns);
 }
 
 namespace {
+
+/*
+ * ME2-NX (2027-01-01): where the time of a few chosen threads goes: the kernel says how long one ran, and here is
+ * counted how long it waited for a lock, for an event (a condition variable) and asleep. What is left of the clock it was
+ * ready to run and had no core. Each waits through these three calls, and the sum is its own, so no lock is needed.
+ */
+struct Watched {
+  std::atomic<u32> handle{0};
+  std::atomic<u64> waited[3]{};  // lock, event, sleep: ticks
+};
+constexpr int kWatchedThreads = 2;
+Watched g_watched[kWatchedThreads];
+thread_local Watched* t_watched = nullptr;
+
+inline void Waited(int what, u64 from) {
+  if (Watched* w = t_watched)
+    w->waited[what].store(w->waited[what].load(std::memory_order_relaxed) + (armGetSystemTick() - from),
+                          std::memory_order_relaxed);
+}
 
 constexpr size_t kMaxThreads = 160;
 constexpr u64 kSampleIntervalNs = 1000000ULL;  // 1 ms
@@ -1704,7 +1725,46 @@ Result __wrap_bqDequeueBuffer(Binder* b, bool async, u32 width, u32 height, s32 
 void __wrap_svcSleepThread(s64 nano) {
   const u64 from = armGetSystemTick();
   __real_svcSleepThread(nano);
+  Waited(2, from);
   Note(nano == 0 ? kSleep0 : nano < 0 ? kSleepYield : nano <= 1000000 ? kSleepShort : kSleepLong, from);
+}
+
+Result __wrap_svcArbitrateLock(u32 wait_tag, u32* tag_location, u32 self_tag) {
+  const u64 from = armGetSystemTick();
+  const Result rc = __real_svcArbitrateLock(wait_tag, tag_location, self_tag);
+  Waited(0, from);
+  return rc;
+}
+
+Result __wrap_svcWaitProcessWideKeyAtomic(u32* key, u32* tag_location, u32 self_tag, u64 timeout_ns) {
+  const u64 from = armGetSystemTick();
+  const Result rc = __real_svcWaitProcessWideKeyAtomic(key, tag_location, self_tag, timeout_ns);
+  Waited(1, from);
+  return rc;
+}
+
+// The calling thread is the watched thread number 'which' from now on (see Watched).
+void RexSwitchPerfWatchThisThread(int which) {
+  if (which < 0 || which >= kWatchedThreads || t_watched == &g_watched[which]) return;
+  Thread* self = threadGetSelf();
+  g_watched[which].handle.store(self ? self->handle : 0, std::memory_order_relaxed);
+  t_watched = &g_watched[which];
+}
+
+// Since the previous call, in ms: the clock, ran, waited for locks, for events, asleep. One caller. False: no such thread.
+bool RexSwitchPerfWatched(int which, double ms[5]) {
+  static u64 last[kWatchedThreads][5];
+  if (which < 0 || which >= kWatchedThreads) return false;
+  const u32 h = g_watched[which].handle.load(std::memory_order_relaxed);
+  u64 now[5] = {armGetSystemTick()};
+  if (!h || R_FAILED(svcGetInfo(&now[1], InfoType_ThreadTickCount, h, UINT64_MAX))) return false;
+  for (int i = 0; i < 3; ++i) now[2 + i] = g_watched[which].waited[i].load(std::memory_order_relaxed);
+  const double ticks_per_ms = double(armGetSystemTickFreq()) / 1000.0;
+  for (int i = 0; i < 5; ++i) {
+    ms[i] = last[which][0] ? double(now[i] - last[which][i]) / ticks_per_ms : 0.0;
+    last[which][i] = now[i];
+  }
+  return true;
 }
 
 /*
