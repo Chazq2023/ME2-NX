@@ -60,6 +60,7 @@ set(MGR_SOURCES
     me2nx_src/me2nx_collision_tree.cpp
     me2nx_src/me2nx_levels.cpp
     me2nx_src/me2nx_depth_pass.cpp
+    me2nx_src/me2nx_native_material.cpp
 )
 # Diagnostic: counting hooks on every function of the Direct3D range (tools/mgr_d3d_census.py writes the source).
 option(MGR_D3D_CENSUS "Count the calls of every Direct3D-range function per frame (diagnostic build)" OFF)

@@ -137,6 +137,11 @@ its depth pass 19, the lights 11; seen across both, the draws' capture 7, materi
   (`me2_renut_ring_nap_us`, `[ring-nap]`).
 - **The depth pass leaves out what is small** (`me2nx_depth_pass.cpp`, `[me2nx-depth]`): a radius under 5 % of the distance.
 - For the next build: materials in native code (`me2nx_material.h`, the same bits as the game's; `tools/tests/native_ref/material.py`).
+  And a draw's state is compared only where Direct3D marked a change, 6 to 20 parts of 39 (`me2nx_delta_tags`; every 16th draw
+  compares all, and says so in the log when a mark was missing: `[watch] unmarked`).
+- For the next build, against single long frames: the next 64 MB block for textures is made ahead, on another thread
+  (`makeSpareImageChunk`; 23 to 31 ms, four or five times a session), and the regular collection comes every 120 seconds while
+  128 MB are free (`me2nx_collect_seconds`).
 
 **Single long frames** of run 11, 50 to 90 ms, some ten in five minutes: a panel of the HUD is opened, and the game makes its Flash
 movie anew and runs its scripts [`sub_82738190`, `sub_827387D8`, `sub_82B15FC8`]: 15 to 30 ms each. No short cut found; a profile with

@@ -1491,6 +1491,7 @@ namespace plume {
 
     // Image heap: up to 64 MB chunks (bigger for a bigger image), first fit.
     static constexpr uint32_t ImageChunkSize = 64u << 20;
+    static constexpr uint64_t SpareChunkFloor = 128u << 20;  // ME2-NX (2027-01-01): makeSpareImageChunk
     static constexpr uint32_t RenderChunkSize = 32u << 20;  // Dunwall (2026-11-13): render-target chunks
 
     static void chunkFree(Deko3DDevice::Chunk &c, uint32_t offset, uint32_t size) {
@@ -1569,6 +1570,8 @@ namespace plume {
                     out.offset = at;
                     out.size = size;
                     out.chunk = int32_t(ci);
+                    if (!render)
+                        wantSpareImageChunk();
                     return true;
                 }
             }
@@ -1597,6 +1600,55 @@ namespace plume {
             }
         }
         return false;
+    }
+
+    // heapMutex held. ME2-NX (2027-01-01): a 64 MB texture chunk takes 23 to 31 ms to make (run 11: its memory is written
+    // back from the CPU's cache twice), and it was made by the render thread, for the texture that no longer fitted: four
+    // or five long frames a session. The next one is made ahead, by the uam thread (nothing to do in a build without
+    // run-time compiles), as soon as none of the chunks is empty. It counts as free memory (imageChunkFree).
+    void Deko3DDevice::wantSpareImageChunk() {
+        if (spareImageChunkAsked || spareImageChunkOff)
+            return;
+        for (const Chunk &c : chunks) {
+            if (!c.render && c.freeList.size() == 1 && c.freeList[0].second == c.size)
+                return;
+        }
+        spareImageChunkAsked = true;
+        {
+            std::lock_guard<std::mutex> lock(compileMutex);
+            spareImageChunkWanted = true;
+        }
+        compileWake.notify_one();
+    }
+
+    // The uam thread, no lock held.
+    void Deko3DDevice::makeSpareImageChunk() {
+        const uint64_t t0 = armTicksToNs(armGetSystemTick());
+        // Not near the end of the arena: the other blocks (buffers, render targets) need what is left.
+        const uint64_t available = arenaLargestFree();
+        Chunk c;
+        if (available != UINT64_MAX && available >= uint64_t(ImageChunkSize) + SpareChunkFloor)
+            c.block = makeBlock(ImageChunkSize, DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image, "image heap chunk", true);
+        size_t count = 0;
+        {
+            std::lock_guard<std::mutex> lock(heapMutex);
+            spareImageChunkAsked = false;
+            if (!c.block)
+                spareImageChunkOff = true;
+            else {
+                c.size = ImageChunkSize;
+                c.render = false;
+                c.freeList.push_back({0, ImageChunkSize});
+                chunks.push_back(std::move(c));
+                count = chunks.size();
+            }
+        }
+        const uint64_t t1 = armTicksToNs(armGetSystemTick());
+        if (count)
+            logf("image heap: chunk %zu of %u MiB (textures), made ahead in %.1f ms", count, ImageChunkSize >> 20,
+                 double(t1 - t0) / 1e6);
+        else
+            logf("image heap: no chunk made ahead any more (%" PRIu64 " MB free in the arena)", available >> 20);
     }
 
     void Deko3DDevice::retire(const Deko3DImageAlloc &image, DkMemBlock block) {
@@ -1806,9 +1858,15 @@ namespace plume {
             CompileJob *job = nullptr;
             {
                 std::unique_lock<std::mutex> lock(compileMutex);
-                compileWake.wait(lock, [this] { return compileStop || !compileQueue.empty(); });
+                compileWake.wait(lock, [this] { return compileStop || spareImageChunkWanted || !compileQueue.empty(); });
                 if (compileStop)
                     break;
+                if (compileQueue.empty()) {
+                    spareImageChunkWanted = false;
+                    lock.unlock();
+                    makeSpareImageChunk();
+                    continue;
+                }
                 job = compileQueue.front();
                 compileQueue.erase(compileQueue.begin());
             }

@@ -20,6 +20,10 @@
 // with the same frame. Small things on the screen come and go in a fight: in run 10 there was a collection every 2 to 5 s,
 // of 33 to 68 ms each, that deleted nothing. With room, the clock stays as it was, and the closed screen goes with the
 // regular one, as an area does.
+//
+// And the regular one itself: every 30 s, 34 to 64 ms in one frame (run 11), with as many objects afterwards as before.
+// With kRoomToWait free it comes every me2nx_collect_seconds.
+#include <algorithm>
 #include <bit>
 #include <cstdint>
 #include <string>
@@ -40,6 +44,11 @@ REXCVAR_DEFINE_BOOL(me2nx_keep_levels, true, "ME2/CPU",
                     "for it; off = a collection for each, as the game does")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+REXCVAR_DEFINE_INT32(me2nx_collect_seconds, 120, "ME2/CPU",
+                     "The time between two garbage collections when there is plenty of memory; 30 = as the game does")
+    .range(30, 600)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 REX_EXTERN(__imp__sub_8259B188);  // collects when areas are to go
 REX_EXTERN(__imp__sub_8273A090);  // UMassEffectGuiManager: the closed screens go
 REX_EXTERN(__imp__sub_82C37060);  // GlobalMemoryStatus(MEMORYSTATUS*)
@@ -47,6 +56,8 @@ REX_EXTERN(__imp__sub_82C37060);  // GlobalMemoryStatus(MEMORYSTATUS*)
 namespace {
 
 constexpr uint32_t kRoom = 64u << 20;  // bytes; the game itself collects before it loads with less than 40 MB free
+constexpr uint32_t kRoomToWait = 128u << 20;
+constexpr float kRegular = 30.0f;  // the game's time between two (TimeBetweenPurgingPendingKillObjects)
 
 // AWorldInfo, ULevelStreaming (sub_8259ADF8 has all of them)
 constexpr uint32_t kStreamingLevels = 704, kTimeSeconds = 776;
@@ -80,8 +91,22 @@ struct Kept {
   uint32_t times = 0;
   uint32_t screens = 0;  // the same for the screens that were closed
   std::vector<uint32_t> state;  // of each area, for the log
+  float waited = 0;             // seconds the regular collection was put back since the last one
 };
 Kept g_kept;  // the game's thread's
+
+// The clock of the regular collection, once a frame: two seconds before its end it is put back by one, as often as
+// me2nx_collect_seconds allows. Whoever wants a collection at once sets the clock past the end, or runs one (the clock is at
+// the beginning then): neither is touched.
+void PutBackRegular(PPCContext& ctx, uint8_t* base, uint32_t world) {
+  static const float longer = float(std::max(REXCVAR_GET(me2nx_collect_seconds), 30)) - kRegular;
+  const float since = std::bit_cast<float>(Load(base, world + kSinceCollection));
+  if (since < 1.0f) g_kept.waited = 0;
+  if (!(since >= kRegular - 2.0f && since < kRegular) || g_kept.waited >= longer || Load(base, world + kDeleteAtOnce)) return;
+  if (FreeMemory(ctx, base) < kRoomToWait) return;
+  Store(base, world + kSinceCollection, std::bit_cast<uint32_t>(since - 1.0f));
+  g_kept.waited += 1.0f;
+}
 
 // For the log: which area is asked for, loaded, not needed, gone.
 void Tell(const uint8_t* base, uint32_t info, uint32_t free) {
@@ -117,6 +142,10 @@ REX_HOOK_RAW(sub_8259B188) {
   const uint32_t level = Load(base, world + 84);
   const uint32_t info = level && Load(base, level + 64) ? Load(base, Load(base, level + 60)) : 0;
   const bool going = Load(base, to_go) != 0;
+  if (keep && info && me2nx::tick::Inside(&ctx)) {
+    PutBackRegular(ctx, base, world);
+    ctx.r3.u64 = world, ctx.r4.u64 = to_go, ctx.r5.u64 = loading, ctx.r6.u64 = wanted, ctx.r7.u64 = forced;
+  }
   if (!info || !me2nx::tick::Inside(&ctx) || !(tell || (keep && going))) {
     __imp__sub_8259B188(ctx, base);
     return;

@@ -582,6 +582,11 @@ namespace plume {
         int32_t compileAppliedPriority = -1;
         bool compileStop = false;
         bool compilerReady = false;
+        // ME2-NX (2027-01-01): the next texture chunk, made ahead by the uam thread (wantSpareImageChunk).
+        bool spareImageChunkWanted = false;                       // under compileMutex
+        bool spareImageChunkAsked = false, spareImageChunkOff = false;  // under heapMutex
+        void wantSpareImageChunk();
+        void makeSpareImageChunk();
 
         // Retired memory: freed once the queue has passed the submission that was current when it was retired.
         std::mutex retireMutex;

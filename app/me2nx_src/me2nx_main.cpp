@@ -207,6 +207,8 @@ class Me2nxApp : public rex::ReXApp {
            // The watch marks (me2_renut_watch_chunks) need the game's D3D writers instrumented (tools/watch_marks.py), which
            // they are not here: every draw's device delta compares the chunks the render thread reads.
            "me2_renut_watch_chunks = false\n"
+           // ME2-NX (2027-01-01): but Direct3D's own marks, what it has to tell the GPU, say nearly as much.
+           "me2nx_delta_tags = true\n"
            // Mass Effect draws its scene with 2x MSAA in two tiles; the renderer draws it once, single-sample (less GPU
            // time and memory; FXAA in the upscale).
            "me2_renut_no_game_msaa = true\n"

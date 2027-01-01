@@ -4,6 +4,7 @@
 #include "renut_engine/gpu/backend/queued.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <bit>
 #include <chrono>
@@ -132,6 +133,13 @@ REXCVAR_DEFINE_BOOL(me2_renut_watch_chunks, true, "ME2/Renderer",
 REXCVAR_DEFINE_BOOL(me2_renut_watch_raw, false, "ME2/Renderer",  // 2026-11-06 console A/B: no fps gain
                     "me2_renut_watch_chunks: the marked chunks are copied into the delta without comparing them on the "
                     "UE3 render thread; Renut's render thread compares them")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// ME2-NX (2027-01-01): the same with no instrumented writers: what Direct3D itself marks as changed for the GPU (m_Pending,
+// MarksFromTags). Run 11, a wide area with 2,784 draws a frame: CaptureDelta 4.6 ms of the drawing thread's 40, half of it
+// on the loads of the 39 compared chunks, of which 2 to 4 had changed.
+REXCVAR_DEFINE_BOOL(me2nx_delta_tags, false, "ME2/Renderer",
+                    "A draw's device delta compares only what Direct3D marked as changed, and what it does not mark; every "
+                    "16th draw compares everything, and what had changed unmarked is always compared from then on")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(me2_renut_watch_verify, false, "ME2/Renderer",
                     "Tests (me2_renut_watch_chunks): every delta also compares the unmarked chunks, takes those that "
@@ -474,6 +482,47 @@ inline DeltaChunkMask TakeWatchMarks() {
   return m;
 }
 
+// ME2-NX (2027-01-01, me2nx_delta_tags): the chunks that may have changed, from m_Pending[2..4]. Word 3's low half has a bit
+// per fetch constant (bit 31 - i, 24 bytes each from 0x480: textures 0-25, then the streams); the rest are registers (the
+// packets from the boolean constants to m_ZFilter), taken as one. What Direct3D keeps beside them without a mark is always
+// compared: the vertex declaration, and from 12416 on the index buffer, targets, streams, textures and shaders. Nothing of
+// 11840 to 12415 (the state setters' own copies, the declaration of SetFVF) is read from a draw's device.
+constexpr u32 kDeltaTagUnreadBegin = 11840, kDeltaTagUnreadEnd = 12416;
+static_assert(d3d::kDeviceOffsetVertexDeclaration + 4 <= kDeltaTagUnreadBegin && d3d::kDeviceOffsetIndexBuffer >= kDeltaTagUnreadEnd &&
+              d3d::kDeviceOffsetFvfDeclaration >= kDeltaTagUnreadBegin);
+template <typename F>
+constexpr DeltaChunkMask ChunksWhere(F f) {
+  DeltaChunkMask m{};
+  for (u32 i = 0; i < kDeltaChunks; ++i)
+    if (kDeltaReadMask.w[i / 64] >> (i % 64) & 1 && f(DeltaChunkOffset(i), DeltaChunkSize(i)))
+      m.w[i / 64] |= uint64_t(1) << (i % 64);
+  return m;
+}
+constexpr DeltaChunkMask kTagRead = ChunksWhere([](u32 at, u32) { return at < kDeltaTagUnreadBegin || at >= kDeltaTagUnreadEnd; });
+constexpr DeltaChunkMask kTagRegisters = ChunksWhere([](u32 at, u32) { return at >= kDeltaTailBegin && at < kDeltaPrivateUnreadBegin; });
+constexpr DeltaChunkMask kTagAlways = ChunksWhere([](u32 at, u32) {
+  return at >= kDeltaPrivateUnreadEnd && (at < kDeltaTagUnreadBegin || at >= kDeltaTagUnreadEnd); });
+constexpr auto kTagFetch = [] {
+  std::array<uint64_t, 32> t{};  // all in the first word: the chunks before the float constants
+  for (u32 i = 0; i < 32; ++i)
+    t[i] = ChunksWhere([i](u32 at, u32 size) { return at < 0x480 + i * 24 + 24 && at + size > 0x480 + i * 24 && at < kDeltaVertexF; }).w[0];
+  return t;
+}();
+static_assert(kDeltaVertexF == 0x780 && kTagFetch[0] == uint64_t(1) << 18 && kTagFetch[31] == uint64_t(1) << 29);
+static_assert(std::popcount(kTagRegisters.w[0]) + std::popcount(kTagRegisters.w[1]) == 12 &&
+              std::popcount(kTagAlways.w[0]) + std::popcount(kTagAlways.w[1]) == 6);
+DeltaChunkMask g_tag_learned{};  // found changed with no mark (under g_delta.mutex)
+inline DeltaChunkMask MarksFromTags(const uint64_t (&tags)[3]) {
+  DeltaChunkMask m{{kTagAlways.w[0] | g_tag_learned.w[0], kTagAlways.w[1] | g_tag_learned.w[1]}};
+  if (tags[0] | tags[1] >> 32 | tags[2]) {
+    m.w[0] |= kTagRegisters.w[0];
+    m.w[1] |= kTagRegisters.w[1];
+  }
+  for (u32 fetch = u32(tags[1]); fetch; fetch &= fetch - 1)
+    m.w[0] |= kTagFetch[31 - u32(std::countr_zero(fetch))];
+  return m;
+}
+
 struct DeltaHeader {
   uint64_t chunks[2];  // chunk i follows: bit i % 64 of word i / 64
   uint64_t vs, ps;     // the float constant groups that follow (bit 63 - group), the vertex shader's first
@@ -552,6 +601,10 @@ bool DeltasNarrowOn() {
 }
 bool WatchChunksOn() {
   static const bool on = DeltasOn() && REXCVAR_GET(me2_renut_watch_chunks);
+  return on;
+}
+bool TagMarksOn() {
+  static const bool on = DeltasOn() && DeltasNarrowOn() && !WatchChunksOn() && REXCVAR_GET(me2nx_delta_tags);
   return on;
 }
 bool WatchVerifyOn() {
@@ -908,14 +961,15 @@ DrawCapture *CaptureDelta(u32 device_va, const DrawCall &call) {
     // ME1-NX (2026-12-31): first which chunks differ, then room for exactly those, then the copies.
     const auto take = [&h](u32 i) { h.chunks[i / 64] |= uint64_t(1) << (i % 64); };
     u32 k = 0;
-    if (WatchChunksOn()) {
+    if (WatchChunksOn() || TagMarksOn()) {
       // me2-nx-deko (2026-11-04): only the marked chunks, compared (a mark means written, maybe with the same value).
-      const DeltaChunkMask &read = DeltasNarrowOn() ? kDeltaReadMask : kDeltaAllMask;
-      const DeltaChunkMask marked = TakeWatchMarks();
+      const bool by_tags = TagMarksOn();  // ME2-NX (2027-01-01)
+      const DeltaChunkMask &read = by_tags ? kTagRead : DeltasNarrowOn() ? kDeltaReadMask : kDeltaAllMask;
+      const DeltaChunkMask marked = by_tags ? MarksFromTags(tags) : TakeWatchMarks();
       DeltaChunkMask look{{marked.w[0] & read.w[0], marked.w[1] & read.w[1]}};
       ++g_watch_deltas;
       g_watch_marked += uint64_t(std::popcount(look.w[0]) + std::popcount(look.w[1]));
-      if (WatchVerifyOn()) {
+      if (WatchVerifyOn() || (by_tags && (g_watch_deltas & 15) == 0)) {
         // Every read chunk: the unmarked ones that changed are counted, reported and taken (the picture stays right).
         for (u32 word = 0; word < 2; ++word) {
           for (uint64_t bits = read.w[word] & ~look.w[word]; bits; bits &= bits - 1) {
@@ -925,6 +979,8 @@ DrawCapture *CaptureDelta(u32 device_va, const DrawCall &call) {
               continue;
             ++g_watch_unmarked;
             look.w[word] |= uint64_t(1) << (i % 64);
+            if (by_tags)
+              g_tag_learned.w[word] |= uint64_t(1) << (i % 64);
             static uint32_t logged = 0;
             if (logged < 64) {
               ++logged;
@@ -1066,7 +1122,7 @@ std::string SnapshotDeltaReport() {
       "Begin*Vertices draws as whole copies",
       draws, double(bytes) / double(draws), d3d::kDeviceSnapshotSize, double(chunks) / per_delta,
       double(groups) / per_delta, rebases, whole);
-  if (WatchChunksOn()) {
+  if (WatchChunksOn() || TagMarksOn()) {
     uint64_t wd, wm, wu;
     {
       std::lock_guard lock(g_delta.mutex);
@@ -1076,7 +1132,7 @@ std::string SnapshotDeltaReport() {
       g_watch_deltas = g_watch_marked = g_watch_unmarked = 0;
     }
     line += fmt::format("; watch: {:.1f} marked chunks a delta", double(wm) / double(std::max<uint64_t>(wd, 1)));
-    if (WatchVerifyOn())
+    if (WatchVerifyOn() || TagMarksOn())
       line += fmt::format(", {} changed unmarked", wu);
     // me2_renut_watch_raw: chunks copied without a compare, and how many of them Renut's thread found changed.
     const uint64_t rt = g_delta_raw_taken.exchange(0, std::memory_order_relaxed);
