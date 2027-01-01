@@ -175,19 +175,30 @@ in wide areas, 24 to 27 frames a second** (the shuttle bay, 13:24:07 to :26). 3,
 the slow frames, which take 45 to 60; the GPU 25, the render thread 26 and up to 55. The panels' flicker was not the lost marks: the log
 has none. Found, and changed for the next run (not measured on the console yet):
 
-- **Lamps drew what they do not light.** After the scene in colour each lamp draws every object it may reach once more: some 1,100 draws
-  and 11 of 37 ms in run 11. The game asks only whether two balls touch [`sub_82688BF8`]. Now the object's box is tested against the
-  lamp's ball and cone, where the player sees them (`me2nx_light_reach.h`, `me2nx_light_pass.cpp`, `[me2nx-lights]`). The picture is the same:
-  the lamp shaders discard what is beyond the radius and multiply by 0 outside the cone. `tools/tests/light_reach` looks for an object
-  left out wrongly.
+- A test whether a lamp's ball and cone really reach an object's box, and the next meshes' memory asked for ahead. **Neither helped
+  (run 15) and both are gone:** the first left out 0 to 3 objects a frame; the second made a mesh 0.6 to 1.7 us cheaper in the depth and
+  colour passes, 2.7 dearer for the lamps, and cost 3.4 ms a frame itself.
 - **The physics waited behind the sound.** A mistake of run 11's changes: both were put on core 3 at one priority, and the main thread
-  waits for the physics [`sub_8302CFD0`]. Its turn took more than 33 ms in 60 of 252 frames, with only 27 ms of work (17 of 261
-  before). The physics go first there now (`me2nx_physics_first`).
-- **The thread that draws mostly waits for memory:** 24 of its 37 ms are spent on loads (run 11). The lists of fixed meshes are known
-  before a pass begins, so the next ones' memory is asked for while one is drawn (`me2nx_look_ahead.{h,cpp}`, `me2nx_passes.h`,
-  `tools/tests/look_ahead`). `[me2nx-ahead]` says what a mesh costs with and without it: with the log on, one frame in 32 goes without.
+  waits for the physics [`sub_8302CFD0`]. They went first there for run 15, which was not enough (below).
 - New in the log: `[threads]` and `[spike]` say of the main thread and the one that draws how long they ran, waited for locks and events,
   slept, and were ready without a core.
+
+**Run 15 (that build, logging Full):** mostly 30 frames a second, no crash, nothing from the memory guard. Two things are left, with
+different causes (changed for the next run, not measured on the console yet):
+
+- **Explosions of canisters: some 50 frames in a row of 45 to 65 ms.** The main thread ran 16 to 20 ms of them and waited 25 to 30 for the
+  physics [`825DA470`]; the thread that draws (21) and the GPU (24 to 27) were in time. The physics shared core 3 with the sound's decoder,
+  which goes before them, and the system, while the main thread's core had nothing to do: now they go first on core 0
+  (`me2nx_physics_first`). And a late frame made itself late again: the game makes a step for each 20 ms, two at 30 fps and three from 41 ms
+  [`sub_825D9FD0`]. Now a frame up to 67 ms has two (`me2nx_physics_steps`).
+- **Wide fights: 27 to 29 frames a second, the worst frames 46 to 57 ms.** The thread that draws has 2,430 draws to make, 40 to 52 ms, and the
+  renderer's thread 33 to 45 behind it; no single function stands out. So less has to be drawn, and only then:
+  `me2nx_overload.h` measures both threads' work at each Swap, and while it does not fit into a frame a level rises from 0 to at most 1. By it
+  the depth pass leaves out more (the picture stays the same), a lamp does not light objects it shows least on, and objects of some
+  two pixels' radius are not drawn. With time to spare everything is drawn. `[overload]` says the level and what was left out,
+  `[overload-sizes]` how many objects there are of each size, to set the limits by (`me2nx_overload_lamp_size`,
+  `me2nx_overload_object_size`, `me2nx_depth_pass_overload_size`). `tools/tests/overload` tests it.
+- A Full recording had only the five busiest threads and so not the physics: six more now (`switch_profile_stacks_top`).
 
 ## Looking into a problem
 
