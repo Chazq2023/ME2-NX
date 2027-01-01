@@ -23,6 +23,7 @@
 #include "renut_engine/gpu/render/format.h"
 #include "renut_engine/gpu/render/render_scale.h"
 #include "renut_engine/gpu/render/texture_layout.h"
+#include "renut_engine/gpu/render/still_texture.h"
 
 namespace renut::gpu {
 
@@ -101,6 +102,7 @@ struct HostTexture {
   // each check until whole_quiet checks in a row find it unchanged (textures.cpp).
   bool whole_checks = false;
   uint32_t whole_quiet = 0;
+  StillTexture still;  // ME2-NX (2027-01-01): a one-byte texture that no longer changes is not read whole each frame
   // me2-nx-deko (2026-10-31, me2_renut_upload_budget_kb): the lowest mip level uploaded so far (0 = all of them). A
   // large new texture gets its small levels at once and the large ones over the next frames, within a per-frame byte
   // budget; until then the sampler clamps to the levels it has (TextureBinding::min_level). stream_id names its entry

@@ -33,8 +33,8 @@ REXCVAR_DEFINE_INT32(me2nx_depth_pass_min_size, 50, "ME2/CPU",
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 REXCVAR_DEFINE_INT32(me2nx_depth_pass_overload_size, 150, "ME2/CPU",
-                     "The same while the thread that draws is behind: reached at half of its level (me2nx_overload.h), before "
-                     "much is taken from the lamps, since this does not show")
+                     "The same while the thread that draws is behind: reached at half of its level (me2nx_overload.h). The "
+                     "picture stays the same")
     .range(0, 1000)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 

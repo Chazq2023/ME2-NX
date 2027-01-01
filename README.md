@@ -46,8 +46,6 @@
 >   537 MHz, the [clock profile](#clock-profile)) wide fights ran at 29.4 to 30 fps. Single frames take longer now and then:
 >   when a panel of the HUD opens, characters appear, something explodes or the next part of a level comes in. **These figures
 >   are from a build with a recorded profile ([step 8](#8-for-smooth-fights-a-recorded-profile-recommended)).**
-> - **In the heaviest moments a little is left out:** while a frame does not get finished in time, a lamp fades out on
->   objects whose look it hardly changes, and back in later. `me2nx_overload = false` in `me2.toml` turns that off.
 > - **Two early test builds crashed**, and the cause was not found. Later builds check for what was seen there and did not crash
 >   in the four test sessions since. If it happens to you, [the report](#troubleshooting) helps.
 > - **The first start is not complete.** The game makes a few of its shaders itself while it runs, so no disc has them:

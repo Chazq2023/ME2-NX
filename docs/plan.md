@@ -241,6 +241,28 @@ Changed (not measured on the console yet):
 - What other lamps give an object is their light at its middle now, not the least that it must have (`Light::usual`): that was so careful
   that nearly nothing counted as lit already. The limit is 50 thousandths.
 
+**Run 21 (that build, logging Full, three clips):** "fps is still really bad and lighting is worse". The shuttle bay: 26.8 to 29.4 frames a second.
+The thread that draws was never ready without a core any more and was no longer the slowest: in the worst seconds **the renderer's
+thread** had no moment to spare (27 ms of work, 4 in the system, 6 of waiting: 37.3 ms, which is the 26.8). Two causes:
+
+- **The upload ring's cleaner stood behind the thread that draws.** A mistake of run 20's changes: it is on core 2 at the priority of the
+  background work, and since the thread that draws no longer leaves that core, it came to its turn only when that one slept. The renderer's
+  thread waits for it at each hand-over to the GPU: `armDCacheClean` took 128 to 141 ms of a second, in run 20 3 to 6. An image was done
+  40 to 47 ms after the game's Swap and not 30, so one late frame could no longer hide. Now on core 0 and before the main thread
+  (`OnCleanerThreadStart`). The SDK's sound thread is there too now, not on the renderer's core (`switch_audio_core_mask`).
+- **3.4 ms of each frame for reading textures that do not change.** Not new: as long as there are runs of ME2. DAO-NX reads textures of one byte a
+  texel whole in each frame, because Dragon Age's letters are in one. Here the shadows of the levels' lamps are: 14 MB a frame,
+  and through the cache the four cores share. In all logs one such texture ever changed (128x256). `still_texture.h`: whole until 60
+  checks found it the same, then by its lines; `[tex-still]` says how much is left. The checks of vertices and textures by their lines ask for
+  all of them at once.
+
+And the lamps: the second rule's fading showed as well (walls and crates got their light while one turned to them). **No lamp is left out
+any more** (`me2nx_light_pass.cpp` says what was tried). That is up to 430 draws a frame more, on both threads; the two changes above have to pay for
+them. Not measured on the console yet.
+
+**Shepard turning black on leaving the corridor is not from this:** run 14's clip, before any rule for lamps, has it at the same step and in the
+same three to four frames. Either the game's own light for characters, or an older fault; not looked into.
+
 ## Looking into a problem
 
 As in ME1-NX: the options menu's "Logging", `LOG=1 bash tools/mac/build_switch.sh` for a test build,

@@ -119,6 +119,8 @@ void OnPrebuildWorkerStart();
 // On any other background worker of the renderer, as it starts (the content verifier, render/draw.cpp): the
 // background core and priority, as the prebuild workers.
 void OnBackgroundThreadStart(const char *what);
+// ME2-NX (2027-01-01): on the upload ring's cleaner (backend/video.cpp), as it starts.
+void OnCleanerThreadStart();
 // How many prebuild workers to start; Renut's own count off the Switch.
 uint32_t PrebuildWorkers(uint32_t renut_count);
 // banjo_renut_upload_cached (the Switch only): the upload ring in CPU-cached memory (backend/video.cpp).

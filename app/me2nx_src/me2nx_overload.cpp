@@ -8,14 +8,13 @@
 #include <rex/logging.h>
 
 REXCVAR_DEFINE_BOOL(me2nx_overload, true, "ME2/CPU",
-                    "While the thread that draws needs longer than a frame, what shows least is left out: small objects in the "
-                    "depth pass, lamps that change an object's look least; off = everything is drawn, as in the game");
+                    "While the thread that draws needs longer than a frame, the depth pass leaves out more small objects (the "
+                    "picture stays the same); off = always by me2nx_depth_pass_min_size");
 REXCVAR_DECLARE(bool, me2nx_logging);  // me2nx_logging.cpp
 
 namespace me2nx::overload {
 
-Sizes g_depth, g_lamps, g_dark;
-uint32_t g_lamps_all = 0, g_lamps_out = 0, g_lamps_part = 0;
+Sizes g_depth;
 
 namespace {
 
@@ -36,7 +35,6 @@ std::string List(Sizes& s, uint32_t frames) {
 }  // namespace
 
 float Now() { return g_level.Get(); }
-uint32_t FrameNumber() { return g_number; }
 bool Counting() { return REXCVAR_GET(me2nx_logging) && g_number % 16 == 0; }
 
 void Frame(double work_ms) {
@@ -51,15 +49,13 @@ void Frame(double work_ms) {
   if (now - last < std::chrono::seconds(5)) return;
   last = now;
   if (REXCVAR_GET(me2nx_logging)) {
-    REXLOG_INFO("[overload] {} frames: the drawing worked {:.1f} ms a frame, level {:.2f} (now {:.2f}); lamps on meshes a frame: "
-                "{:.0f} looked at, {:.0f} left out, {:.0f} in part", g_frames, g_work_sum / g_frames, g_level_sum / g_frames,
-                g_level.Get(), double(g_lamps_all) / g_frames, double(g_lamps_out) / g_frames, double(g_lamps_part) / g_frames);
+    REXLOG_INFO("[overload] {} frames: the drawing worked {:.1f} ms a frame, level {:.2f} (now {:.2f})", g_frames,
+                g_work_sum / g_frames, g_level_sum / g_frames, g_level.Get());
     if (g_counted)
-      REXLOG_INFO("[overload-sizes] a frame, below 2 4 6 10 20 30 45 60 90 120 200 thousandths and more: what a lamp shows on an "
-                  "object{}; the size of those that lack one{}; the depth pass{}", List(g_lamps, g_counted), List(g_dark, g_counted),
+      REXLOG_INFO("[overload-sizes] the depth pass, a frame, below 2 4 6 10 20 30 45 60 90 120 200 thousandths and more:{}",
                   List(g_depth, g_counted));
   }
-  g_level_sum = g_work_sum = 0.0, g_frames = g_counted = g_lamps_all = g_lamps_out = g_lamps_part = 0;
+  g_level_sum = g_work_sum = 0.0, g_frames = g_counted = 0;
 }
 
 }  // namespace me2nx::overload

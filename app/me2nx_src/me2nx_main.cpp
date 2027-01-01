@@ -223,8 +223,9 @@ class Me2nxApp : public rex::ReXApp {
            // They begin on core 3 now, which has room, and may still go to the others; without the forwarder there is no
            // core 3, only 1 and 2. The drawing thread has core 2 to itself before them: me2nx_draw_core, me2nx_draw_priority.
            "switch_guest_thread_cores = \"82E12D80:E:3,830463B0:E:3\"\n"
-           // The SDK's own sound thread goes before all of them and may not stop the drawing one: core 1 only, not 1 and 2.
-           "switch_audio_core_mask = 2\n"
+           // The SDK's own sound thread goes before all of them, so it may stop neither the one that draws (core 2) nor the
+           // renderer's (core 1): both fill a frame in a wide fight. The main thread's core has time left.
+           "switch_audio_core_mask = 1\n"
            // The velocity target of the motion blur (16_16) keeps 0 to 1 with 0.5 for "still" and is resolved without an
            // exponent bias. The bias of 5 that an older port adds to such resolves made every value 32 times larger: every
            // moving mesh was blurred at the greatest speed (ME1-NX, run 6). Mass Effect 2 gives a bias only to its
