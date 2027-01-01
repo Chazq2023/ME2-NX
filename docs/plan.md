@@ -200,6 +200,18 @@ different causes (changed for the next run, not measured on the console yet):
   `me2nx_overload_object_size`, `me2nx_depth_pass_overload_size`). `tools/tests/overload` tests it.
 - A Full recording had only the five busiest threads and so not the physics: six more now (`switch_profile_stacks_top`).
 
+**Run 16 (that build, logging Full):** "fps seems to have improved massively". No crash, nothing from the memory guard. The same fights: 29.4
+to 30 frames a second; of 7,176 frames in play 282 (3.9 %) took more than 34 ms and 18 more than 50 (run 15, its last fight only: 354 of 2,925 and
+34).
+
+- The heaviest fight: level 0.94 to 0.97, so at its end; 264 to 394 of some 930 lamp draws left out, both threads' work 30 to 31 ms. The
+  objects of a few pixels are one a frame: that rule does next to nothing.
+- Explosions: late frames still, 45 to 49 ms at most and not in a row any more. The physics run 14 to 17 ms in them, after 29 to 31 of the
+  main thread.
+- **Left: single frames, 46 turns of the main thread over 40 ms.** By their largest part: level scripts 15 (32 ms on average; they make
+  characters and look up what belongs to them), screens 11 (61 ms; Flash panels made anew), levels 6 (32 ms; a section is shown or hidden), the
+  rest one to five each.
+
 ## Looking into a problem
 
 As in ME1-NX: the options menu's "Logging", `LOG=1 bash tools/mac/build_switch.sh` for a test build,
