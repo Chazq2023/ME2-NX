@@ -153,7 +153,17 @@ how many follow; whoever still counts there after the block was freed makes it g
 - **The memory guard** (`me2nx_memory_guard.{h,cpp}`, always on, `tools/tests/memory_guard`): a bit for each block in use. What is not in
   use is not freed, what is in use is not given out again, and the first twelve cases are written to `logs/rex/rex_memory.log`, with
   logging off too: who did it, and who had and freed the blocks beside it. A crash report (`rex_crash.log`) now has the game's
-  memory around the registers and the same facts about it. Not measured on the console yet.
+  memory around the registers and the same facts about it.
+
+**Run 13 (recording version with the guard, logging off):** the whole prologue and the laboratory, 20 minutes: no crash, the sound is
+right, and the guard never had to act (no `rex_memory.log`). So the cause of runs 9 and 12 is still open. Two things to repair:
+
+- **The bypass minigame's cursor went on after the stick was let go.** The game tells its menus where a stick is only while it is not
+  exactly 0 [the script `BioPlayerInput.PreProcessInput`], which an Xbox 360 stick at rest never is and the Switch's always is. A
+  stick at rest is 1 of 32,768 now (`me2nx_controller.cpp`); the smallest dead zone is 0.1.
+- **The orange panels before the Illusive Man flickered** (new; the first run with `me2nx_delta_tags`). Found in that: a draw with its
+  own vertices (`Begin*Vertices`, Umbra's boxes) cleared Direct3D's marks of what had changed, and the next draw never heard of it, up
+  to the next full check. The marks now go on to that draw (`KeepDeltaTags`, `ClearPending`). Whether it was this is for the next run.
 
 **Single long frames** of run 11, 50 to 90 ms, some ten in five minutes: a panel of the HUD is opened, and the game makes its Flash
 movie anew and runs its scripts [`sub_82738190`, `sub_827387D8`, `sub_82B15FC8`]: 15 to 30 ms each. No short cut found; a profile with

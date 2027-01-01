@@ -58,6 +58,7 @@ set(MGR_SOURCES
     me2nx_src/me2nx_tick.cpp
     me2nx_src/me2nx_skeletons.cpp
     me2nx_src/me2nx_collision_tree.cpp
+    me2nx_src/me2nx_controller.cpp
     me2nx_src/me2nx_memory_guard.cpp
     me2nx_src/me2nx_levels.cpp
     me2nx_src/me2nx_depth_pass.cpp

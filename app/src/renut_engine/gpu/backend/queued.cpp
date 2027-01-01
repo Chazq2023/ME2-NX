@@ -556,6 +556,7 @@ struct DeltaChain {
   std::mutex mutex;                     // the chain's draws are made and queued in one order
   const d3d::Device *device = nullptr;  // the device it follows; none: the next draw rebases
   uint64_t vs = 0, ps = 0;              // groups whole captures consumed since its last draw: they follow
+  uint64_t tags[3] = {};                // ME2-NX (me2nx_delta_tags): the marks m_Pending[2..4] cleared since then, the same
   uint64_t deltas = 0, rebases = 0, bytes = 0, chunks = 0, groups = 0;  // the 10 s report's
   uint64_t whole = 0;  // sa2-nx: whole captures outside the chain (Begin*Vertices draws), under the lock too
   bool raw_since_rebase = false;  // me2_renut_watch_raw: a raw delta left the shadow behind (a compare must rebase)
@@ -631,6 +632,8 @@ void ClearPending(d3d::Device *device) {
   if (device == g_delta.device) {
     g_delta.vs |= uint64_t(device->m_Pending[0]);
     g_delta.ps |= uint64_t(device->m_Pending[1]);
+    for (u32 word = 0; word < 3; ++word)  // ME2-NX (2027-01-01)
+      g_delta.tags[word] |= uint64_t(device->m_Pending[2 + word]);
   }
   for (auto &mask : device->m_Pending)
     mask = 0;
@@ -937,6 +940,7 @@ DrawCapture *CaptureDelta(u32 device_va, const DrawCall &call) {
     }
     TakeWatchMarks();
     c.vs = c.ps = 0;
+    c.tags[0] = c.tags[1] = c.tags[2] = 0;
     c.raw_since_rebase = false;
     capture->snapshot = SnapshotKind::Rebase;
     ++c.rebases;
@@ -944,9 +948,10 @@ DrawCapture *CaptureDelta(u32 device_va, const DrawCall &call) {
   } else {
     const uint64_t vs = c.vs | uint64_t(device->m_Pending[0]);
     const uint64_t ps = c.ps | uint64_t(device->m_Pending[1]);
-    const uint64_t tags[3] = {uint64_t(device->m_Pending[2]), uint64_t(device->m_Pending[3]),
-                              uint64_t(device->m_Pending[4])};  // me2_diag_delta_tags
+    const uint64_t tags[3] = {c.tags[0] | uint64_t(device->m_Pending[2]), c.tags[1] | uint64_t(device->m_Pending[3]),
+                              c.tags[2] | uint64_t(device->m_Pending[4])};  // me2_diag_delta_tags
     c.vs = c.ps = 0;
+    c.tags[0] = c.tags[1] = c.tags[2] = 0;
     for (auto &mask : device->m_Pending)
       mask = 0;
     // me2-nx-deko (2026-11-03): a pooled capture's buffer was last read on the render thread's core; a delta writes
@@ -1088,6 +1093,20 @@ void SnapshotDeltasNewFrame() {
     return;
   std::lock_guard lock(g_delta.mutex);
   g_delta.device = nullptr;  // the frame's first draw rebases: whatever went wrong lasts a frame at most
+}
+
+// ME2-NX (2027-01-01, me2nx_delta_tags): the marks that Clear and Resolve are about to take from the device: what they stand for
+// still has to reach the chain's next draw. Without this a state or texture set before a Resolve and used after it was the old
+// one in the draws up to the next full check.
+void KeepDeltaTags(u32 device_va) {
+  if (!TagMarksOn())
+    return;
+  const auto *const device = GuestPtr<const d3d::Device>(device_va);
+  std::lock_guard lock(g_delta.mutex);
+  if (device != g_delta.device)
+    return;
+  for (u32 word = 0; word < 3; ++word)
+    g_delta.tags[word] |= uint64_t(device->m_Pending[2 + word]);
 }
 
 void ForgetSnapshotDeltas() {

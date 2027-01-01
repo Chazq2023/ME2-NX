@@ -25,6 +25,8 @@ namespace renut::gpu {
 void SnapshotDeltasNewFrame();
 // Something else consumed the device's dirty masks (a command buffer's op): the next draw keeps the whole device.
 void ForgetSnapshotDeltas();
+// ME2-NX (2027-01-01): before Clear and Resolve take the device's marks of what changed (m_Pending[2..4]).
+void KeepDeltaTags(u32 device_va);
 // The 10 s "[renut] device snapshots" line (empty with the deltas off); resets its counts.
 std::string SnapshotDeltaReport();
 

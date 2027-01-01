@@ -9,6 +9,7 @@
  * packets, which N&B's D3D writes into the ring, are left out.
  */
 #include "renut_engine/gpu/d3d/d3d_native.h"
+#include "renut_engine/gpu/backend/queued.h"
 
 #include <algorithm>
 #include <array>
@@ -1383,6 +1384,7 @@ u32 Srw(u32 value, u32 amount) {
 // ring and their bits are cleared. (Its SetPending_Predicated, 0x8226AAB8,
 // clears only bits these masks clear too.)
 void FlushStatePackets(Device d) {
+  KeepDeltaTags(d.va);  // ME2-NX (2027-01-01): the draws after this have not seen them yet (queued.cpp)
   if (const u64 states = d.Pending(kPendingStates))
     d.SetPending(kPendingStates, states & ~(u64(0x1FFFF) | (u64(0x1FFFFFFFFF) << 21)));
   d.SetPending(kPendingFetch, d.Pending(kPendingFetch) & ~(u64(0x1FFFFF) << 34));
