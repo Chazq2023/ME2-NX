@@ -95,8 +95,8 @@ inline float SizeOf(const Object& o, const float (&eye)[3], float zoom) {
 }
 
 // What an object of this size loses to the eye without a lamp: the lamp's part of its light, times its size. `others`: what it
-// surely has from other lamps. They count for six times this one at most, so that what is near (a radius of some 60 pixels and
-// more, by the limit in me2nx_light_pass.cpp) keeps every lamp, whatever is not known here: shadows, which way a wall looks.
+// surely has from other lamps. They count for six times this one at most, so that what is near (a radius of some 170 pixels
+// and more, by the limit in me2nx_light_pass.cpp) keeps every lamp, whatever is not known here: shadows, which way a wall looks.
 inline float Shows(float size, float most, float others) {
   constexpr float kDark = 0.02f, kOthers = 6.0f;  // kDark: next to this much light nobody misses any
   return most > 0.0f ? size * most / (most + std::min(others, kOthers * most) + kDark) : 0.0f;

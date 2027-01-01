@@ -219,7 +219,7 @@ lamp on a crate five steps away was among them. Changed (not measured on the con
 
 - **What counts is how much of an object's own light a lamp is**, times the object's size (`Shows`, `LightOn` in `me2nx_overload.h`): what the
   other lamps surely give it is remembered from the frame before (`Lit`). Those count for six times the lamp at most, so what is near
-  (a radius of some 90 pixels of the 540 and more, unless the lamp is next to dark) keeps every lamp. The limit is 40 thousandths instead of 70.
+  (a radius of some 170 pixels of the 540 and more, unless the lamp is next to dark) keeps every lamp. The limit is 40 thousandths instead of 70.
 - **A lamp goes and comes in steps** (`Parts`): a third of a second, in thirds of its colour, by drawing those meshes in a call of their own.
 - To pay for the lamps that stay: the fixed meshes' materials are set from a memo for the second and later lamps of a frame
   (`me2nx_material_memo.h`; 2 of the lamps' 8 ms were the same numbers worked out again); the depth pass leaves out more, and first
