@@ -258,10 +258,26 @@ thread** had no moment to spare (27 ms of work, 4 in the system, 6 of waiting: 3
 
 And the lamps: the second rule's fading showed as well (walls and crates got their light while one turned to them). **No lamp is left out
 any more** (`me2nx_light_pass.cpp` says what was tried). That is up to 430 draws a frame more, on both threads; the two changes above have to pay for
-them. Not measured on the console yet.
+them. They do: run 22.
 
 **Shepard turning black on leaving the corridor is not from this:** run 14's clip, before any rule for lamps, has it at the same step and in the
 same three to four frames. Either the game's own light for characters, or an older fault; not looked into.
+
+**Run 22 (that build, logging on):** "performance is excellent now with no visible issues! The only issue I think I'm getting is the sound can get a
+little bit laggy?" The shuttle bay's fight with every lamp: 30.00 frames a second. The renderer's thread 17.9 ms a frame (26.6), an image shown 1 ms
+after it is done and not 12 to 20, 0.1 to 1.7 MB of still textures read a frame (14).
+
+The sound: 67 gaps of 5 to 20 ms in seven minutes, in run 20 one, and 109 times the output was four or more requests behind (20, then 42). **The same mistake
+a third time: the sound's threads have no order among the game's others, and the thread that draws stays on core 2 now.**
+
+- Each 5.3 ms the SDK's sound thread calls the game [`sub_82FDB028`], which wakes XAudio2's thread `82FD7FD0` and waits for it. That one needs 0.1 ms, and stood
+  on core 2 behind the thread that draws. It goes first on core 0 now.
+- Wwise (`82E12D80`) makes a block of 21 ms at a time and needs 23 to 36 % of a core for that. Beside two threads that load it got a third of core 3, 10 ms at a time. It
+  goes before the game's others there now (`switch_guest_thread_priority`), and what holds a lock it waits for does too.
+- And when a block is late all the same, XAudio2 made silence although the output still had sound. Now the output waits for the block and plays what it has, and it has 53 ms and not
+  24 (`me2nx_sound_queue.cpp`, from DAO-NX; `audio_switch_refill_frames`; `tools/tests/sound_queue`).
+
+Not measured on the console yet.
 
 ## Looking into a problem
 
