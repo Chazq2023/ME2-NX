@@ -1,0 +1,41 @@
+# ME2-NX: the "optimised" codegen flavour for Mass Effect 2, included by me2nx_manifest.toml. Root keys only (they must
+# stay outside any table). These are ME1-NX's options (through DAO2-NX from Lazarus, whose app/codegen_flavor.toml
+# measures each one):
+#   - cr0-cr7, ctr, xer and the lwarx reservation as C++ locals; skip_msr; dform_disp_split; fctiwz / fcti / div inline;
+#   - non_volatile_as_local (r14-r31, f14-f31, v14-v31/v64-v127 as locals) and elide_lr_stores. A function that reads one
+#     of these registers before writing it needs share_registers in me2nx_overrides.toml: tools/read_before_write.py on
+#     code generated with these options lists them;
+#   - the flush-mode options (fp_*), exact by the SDK's tests;
+#   - non_argument_as_local (r0, r2, r11, r12, f0, v32-v63).
+# What the two audit tools still list was read by hand (2026-12-31; --noreturn also needs 82EA7330 and 82EA74E0, the
+# shader compiler's error exit, which leaves with longjmp):
+#   - tools/read_before_write.py: the mfcr lines read CR fields nothing uses (every one is followed by a mask of cr6
+#     bits); 82C3CF60, 82C3D2F0 (x ^ x) and 82C49590 (subfe x,x,x) read a register whose value does not matter; in
+#     82F4F558 the generator reads a jump table on past its end (35 cases), and only the extra ones read a register unset.
+#   - tools/non_argument_audit.py: r12 is an argument of the EH funclets (marked by the generator from the EH tables) and
+#     of the stack probe. 82D68878 gets r11 back from its __finally funclet (the generated copy-back).
+cr_as_local = true
+ctr_as_local = true
+xer_as_local = true
+reserved_as_local = true
+skip_msr = true
+dform_disp_split = true
+fctiwz_inline = true
+non_volatile_as_local = true
+elide_lr_stores = true
+fp_moves_modeless = true
+fp_compares_modeless = true
+fp_mode_lookahead = true
+fp_mode_lookahead_past_branch = false
+fcti_inline = true
+fp_copy_pairs = true
+div_inline = true
+non_argument_as_local = true
+# The stack probe (frame size in r12), _CallSettingFrame and the C++ EH continuation jump (frame in r12).
+non_argument_as_local_keep = [0x82D58A54, 0x830025B0, 0x82D557E4]
+
+# The C runtime's setjmp and longjmp (the linked HLSL compiler and others leave their error paths with them): host
+# setjmp / longjmp plus a copy of the context. A C++ local changed after setjmp has no defined value after longjmp, so
+# the callers of setjmp keep their registers in ctx (share_registers in me2nx_overrides.toml).
+setjmp_address = 0x82D560A0
+longjmp_address = 0x82D56450
