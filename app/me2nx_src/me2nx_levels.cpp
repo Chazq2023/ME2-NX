@@ -50,7 +50,7 @@ uint32_t Load(const uint8_t* base, uint32_t va) {
 }
 void Store(uint8_t* base, uint32_t va, uint32_t v) { *reinterpret_cast<uint32_t*>(base + va) = __builtin_bswap32(v); }
 
-std::string Name(const uint8_t* base, uint32_t name) { return me2nx::NameText(base, name); }
+std::string Name(const uint8_t* base, uint32_t at) { return me2nx::NameText(base, Load(base, at)); }
 
 // What the console has free, as the game asks for it. Leaves r3 to r12 changed.
 uint32_t FreeMemory(PPCContext& ctx, uint8_t* base) {

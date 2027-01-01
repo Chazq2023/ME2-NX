@@ -14,6 +14,7 @@
 #include <rex/math.h>
 #include <rex/memory.h>
 #include <rex/stream.h>
+#include <rex/system/guest_write_observer.h>
 #include <rex/system/kernel_state.h>
 #include <rex/system/xevent.h>
 #include <rex/system/xfile.h>
@@ -167,6 +168,8 @@ X_STATUS XFile::ReadInternal(uint32_t buffer_guest_address, uint32_t buffer_leng
                                         memory::PageAccess::kReadWrite) {
           result = X_STATUS_ACCESS_VIOLATION;
         } else {
+          if (const auto observer = g_guest_write_observer.load(std::memory_order_relaxed))
+            observer(buffer_guest_address, buffer_length, "a read from a file");
           result = file_->ReadSync(
               std::span<uint8_t>(
                   buffer_physical_heap

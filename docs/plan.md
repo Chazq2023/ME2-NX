@@ -99,6 +99,13 @@ What run 6's stack samples ("Logging": Full, `tools/stack_tree.py`) say about it
 - **The mirror in the floor** goes through the room once more: 14.5 of the 39 ms. While frames with such a picture take more
   than 31.5 ms it is drawn in every second frame (`me2nx_capture_half_rate`, `me2nx_capture_rate.h`, `[captures]`).
 
+**Run 9 (the recording build), the crash after the prologue's logo film:** the game takes the prologue's area out of its world
+[`sub_82599068`], and one component's list of places in the collision tree held 69 entries of which the 25th was no address
+(`43B1CFC2`): something had written into the list's memory. What it was is not known. `me2nx_collision_tree.cpp` looks at a list
+before it is used and takes the component out of the whole tree when it is wrong (`me2nx_repair_collision_lists`); while a log is
+written it watches the large lists between the parts of a frame, and the copies and file reads that go to them (`[tree]` in the
+log). The drop in the open wreck of run 9 was the recording build: run 8 had 30 frames a second there (22 to 27 ms a frame).
+
 ## Looking into a problem
 
 As in ME1-NX: the options menu's "Logging", `LOG=1 bash tools/mac/build_switch.sh` for a test build,

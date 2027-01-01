@@ -7,6 +7,7 @@ REX_HOOK_RAW(sub_8254C078);  // app/me2nx_src/me2nx_native_shadows.cpp
 REX_HOOK_RAW(sub_8255BDE8);
 REX_HOOK_RAW(sub_8249B9D8);
 #include "sa2_capture.h"
+void me2nx::tree::Written(const uint8_t*, uint32_t, uint32_t, const char*) {}  // nothing is watched here
 std::atomic<uint64_t> g_sa2_game_frames{0};
 
 namespace {

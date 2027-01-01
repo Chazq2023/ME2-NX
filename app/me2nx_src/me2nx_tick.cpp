@@ -7,6 +7,7 @@
 #include "me2nx_skeletons.h"
 #include "me2nx_tick.h"
 
+#include "me2nx_collision_watch.h"
 #include "me2nx_logging.h"
 
 #include <string>
@@ -120,6 +121,7 @@ REX_HOOK_RAW(sub_828559E0) {
   s.part = kEngine;
   s.since = Clock::now();
   s.thread.store(&ctx, std::memory_order_relaxed);
+  me2nx::tree::Check(base, "before the frame");
   __imp__sub_828559E0(ctx, base);
   Switch(kEngine);
   s.thread.store(nullptr, std::memory_order_relaxed);
@@ -144,6 +146,7 @@ REX_HOOK_RAW(sub_8275A3B0) {
     ctx.f1.f64 = double(float(ms / 1000.0));
   }
   __imp__sub_8275A3B0(ctx, base);
+  if (part.inside()) me2nx::tree::Check(base, "after the loading");
 }
 
 #define ME2NX_TICK_PART(function, part)  \
@@ -151,14 +154,21 @@ REX_HOOK_RAW(sub_8275A3B0) {
     const Scope scope(&ctx, part);     \
     __imp__##function(ctx, base);      \
   }
+// The same, and then a look at the collision tree's lists (me2nx_collision_watch.h; only while a log is written).
+#define ME2NX_TICK_PART_CHECKED(function, part)                                           \
+  REX_HOOK_RAW(function) {                                                              \
+    const Scope scope(&ctx, part);                                                      \
+    __imp__##function(ctx, base);                                                       \
+    if (scope.inside()) me2nx::tree::Check(base, "after the part of the frame: " #part); \
+  }
 
 ME2NX_TICK_PART(sub_82336238, kWait)
-ME2NX_TICK_PART(sub_8247FD68, kWorld)
+ME2NX_TICK_PART_CHECKED(sub_8247FD68, kWorld)
 ME2NX_TICK_PART(sub_824815D8, kActors)
 ME2NX_TICK_PART(sub_824818B0, kActors)
 ME2NX_TICK_PART(sub_82481B90, kActors)
 ME2NX_TICK_PART(sub_82481E70, kActors)
 ME2NX_TICK_PART(sub_82482150, kActors)
 ME2NX_TICK_PART(sub_8250CBD8, kScripts)
-ME2NX_TICK_PART(sub_8259A000, kStreaming)
-ME2NX_TICK_PART(sub_824D3FC8, kScreens)
+ME2NX_TICK_PART_CHECKED(sub_8259A000, kStreaming)
+ME2NX_TICK_PART_CHECKED(sub_824D3FC8, kScreens)

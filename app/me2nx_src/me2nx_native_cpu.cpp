@@ -27,6 +27,7 @@
 #include <rex/platform.h>
 #include <rex/ppc.h>
 
+#include "me2nx_collision_watch.h"
 #include "me2nx_object_names.h"
 #include "me2nx_tick.h"
 
@@ -291,6 +292,7 @@ uint8_t* At(uint8_t* base, uint32_t va) {
 // it is read, the game's own code gives what the game expects.
 REX_HOOK_RAW(sub_82D55AA0) {
   const uint32_t to = ctx.r3.u32, from = ctx.r4.u32, bytes = ctx.r5.u32;
+  me2nx::tree::OnWrite(base, to, bytes, "memcpy");
   if (to > from && to - from < bytes) {
     __imp__sub_82D55AA0(ctx, base);
     return;
@@ -299,7 +301,13 @@ REX_HOOK_RAW(sub_82D55AA0) {
 }
 
 // void* memmove(void* to, const void* from, size_t bytes)
-REX_HOOK_RAW(sub_82D51500) { std::memmove(At(base, ctx.r3.u32), At(base, ctx.r4.u32), ctx.r5.u32); }
+REX_HOOK_RAW(sub_82D51500) {
+  me2nx::tree::OnWrite(base, ctx.r3.u32, ctx.r5.u32, "memmove");
+  std::memmove(At(base, ctx.r3.u32), At(base, ctx.r4.u32), ctx.r5.u32);
+}
 
 // void* memset(void* to, int value, size_t bytes)
-REX_HOOK_RAW(sub_82D55A00) { std::memset(At(base, ctx.r3.u32), int(ctx.r4.u32 & 0xFF), ctx.r5.u32); }
+REX_HOOK_RAW(sub_82D55A00) {
+  me2nx::tree::OnWrite(base, ctx.r3.u32, ctx.r5.u32, "memset");
+  std::memset(At(base, ctx.r3.u32), int(ctx.r4.u32 & 0xFF), ctx.r5.u32);
+}

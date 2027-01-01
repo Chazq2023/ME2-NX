@@ -56,6 +56,7 @@ set(MGR_SOURCES
     me2nx_src/me2nx_native_cpu.cpp
     me2nx_src/me2nx_tick.cpp
     me2nx_src/me2nx_skeletons.cpp
+    me2nx_src/me2nx_collision_tree.cpp
     me2nx_src/me2nx_levels.cpp
 )
 # Diagnostic: counting hooks on every function of the Direct3D range (tools/mgr_d3d_census.py writes the source).
