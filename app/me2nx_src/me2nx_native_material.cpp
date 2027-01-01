@@ -6,9 +6,14 @@
 #include <rex/ppc.h>
 
 #include "me2nx_material.h"
+#include "me2nx_material_memo.h"
 
 REXCVAR_DEFINE_BOOL(me2nx_native_material, true, "ME2/CPU",
                     "A material's constants and textures are set in native code; off = the game's own")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+REXCVAR_DEFINE_BOOL(me2nx_material_memo, true, "ME2/CPU",
+                    "A material that is set again for the next lamp is taken from the last time (me2nx_material_memo.h)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 REX_EXTERN(__imp__sub_825DD2C0);  // FMaterialPixelShaderParameters::Set(parameters, context)
@@ -75,6 +80,8 @@ REX_HOOK_RAW(sub_825DD2C0) {
     __imp__sub_825DD2C0(ctx, base);
     return;
   }
+  static Memo memo;  // of the thread that draws: MemoScope is only on there
+  static const bool remember = REXCVAR_GET(me2nx_material_memo);
   const uint32_t parameters = ctx.r3.u32, context = ctx.r4.u32, stack = ctx.r1.u32;
   const uint32_t frame = stack - 160, scratch = frame + 96;
   Store(base, frame, stack);
@@ -91,6 +98,7 @@ REX_HOOK_RAW(sub_825DD2C0) {
       [&](uint32_t scene_parameters, uint32_t view) {
         ctx.r3.u64 = scene_parameters, ctx.r4.u64 = view, ctx.r5.u64 = 0;
         __imp__sub_826A3A88(ctx, base);
-      });
+      },
+      remember && g_memo_on ? &memo : nullptr, g_scene);
   ctx.r1.u64 = stack;
 }

@@ -133,12 +133,19 @@ void MaterialCase() {
   Store16(m, parameters + 56, R(0, 3) == 0), Store16(m, parameters + 62, R(0, 3) == 0);
   if (next > kHeap + kBytes) std::printf("the heap is too small\n"), std::exit(1);
   std::memcpy(B + kHeap, A + kHeap, kBytes);
+  // With the memo the first time fills it in and the others take it from there; in every fourth case all three do without.
+  static Memo memo;
+  static uint32_t scene = 0;
+  const bool remember = R(0, 3) != 0;
+  ++scene;  // each case is another material, though it lies at the same places here
   for (int again = 0; again < 3; ++again) {
+    if (again == 1 && R(0, 9) == 0) ++scene;
     Game(0x825DD2C0, {parameters, context});
     Timed(mine, [&] {
       SetMaterial(B, parameters, context, kStack - 64, [&](uint32_t o, uint32_t at, uint32_t a, uint32_t b) { return Call(B, o, at, a, b); },
                   [&](uint32_t s, uint32_t f, uint32_t t) { if (!SetTexture(B, s, f, t)) std::exit(1); },
-                  [&](uint32_t p, uint32_t v) { Store(B, kDev + 0x7000, Load(B, kDev + 0x7000) + (p ^ v)); });
+                  [&](uint32_t p, uint32_t v) { Store(B, kDev + 0x7000, Load(B, kDev + 0x7000) + (p ^ v)); },
+                  remember ? &memo : nullptr, scene);
     });
     Same("a material");
   }

@@ -212,6 +212,21 @@ to 30 frames a second; of 7,176 frames in play 282 (3.9 %) took more than 34 ms 
   characters and look up what belongs to them), screens 11 (61 ms; Flash panels made anew), levels 6 (32 ms; a section is shown or hidden), the
   rest one to five each.
 
+**Run 19 (the released build; a clip: "the lighting is acting really weird as I approach objects"):** a fault of run 16's rule for the lamps.
+In the shuttle bay's dark hall crates and people turned black and were lit at once when one came near: 626 of some 1,180 lamp draws a
+frame were left out, the level at its end, and the rule went by an object's size and the lamp's light alone, so that the only, dim
+lamp on a crate five steps away was among them. Changed (not measured on the console yet):
+
+- **What counts is how much of an object's own light a lamp is**, times the object's size (`Shows`, `LightOn` in `me2nx_overload.h`): what the
+  other lamps surely give it is remembered from the frame before (`Lit`). Those count for six times the lamp at most, so what is near
+  (a radius of some 90 pixels of the 540 and more, unless the lamp is next to dark) keeps every lamp. The limit is 40 thousandths instead of 70.
+- **A lamp goes and comes in steps** (`Parts`): a third of a second, in thirds of its colour, by drawing those meshes in a call of their own.
+- To pay for the lamps that stay: the fixed meshes' materials are set from a memo for the second and later lamps of a frame
+  (`me2nx_material_memo.h`; 2 of the lamps' 8 ms were the same numbers worked out again); the depth pass leaves out more, and first
+  (15 % of the distance at half the level); the rule for objects of two pixels is gone, which cost some 0.2 ms and did nothing.
+- `[overload]` has new numbers: meshes looked at, left out, in part; `[overload-sizes]`: what the lamps show, and how large the objects are that
+  lack one.
+
 ## Looking into a problem
 
 As in ME1-NX: the options menu's "Logging", `LOG=1 bash tools/mac/build_switch.sh` for a test build,

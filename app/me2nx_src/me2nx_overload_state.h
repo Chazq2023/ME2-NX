@@ -7,8 +7,11 @@ namespace me2nx::overload {
 void Frame(double work_ms);
 // 0: nothing is left out. (On that thread only, as all of this.)
 float Now();
+// The number of the frame, by those Swaps.
+uint32_t FrameNumber();
 // Whether the sizes are counted in this frame, for the log: with it on, one frame in 16.
 bool Counting();
-extern Sizes g_depth, g_lamps, g_objects;     // the sizes counted
-extern uint32_t g_lamps_out, g_objects_out;   // left out since the last line in the log
+extern Sizes g_depth, g_lamps, g_dark;  // counted: objects of the depth pass; what lamps show; objects that lack one, by size
+// Meshes, since the last line in the log: that a lamp could light, that it does not, and that it does in part.
+extern uint32_t g_lamps_all, g_lamps_out, g_lamps_part;
 }  // namespace me2nx::overload

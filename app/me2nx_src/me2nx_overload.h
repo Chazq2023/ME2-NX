@@ -2,8 +2,14 @@
 //
 // In a wide fight that thread has 2,400 and more draws to make, 40 to 50 ms of work a frame (runs 14 and 15), and every other
 // part of the console waits for it. The level says how far it is behind: 0 as long as a frame fits, and then nothing is
-// left out; towards 1 the longer the frames take. By it grow the sizes below which the depth pass leaves out an object (the
-// picture stays the same), a lamp does not light it (me2nx_light_pass.cpp) and it is not drawn at all (a few pixels).
+// left out; towards 1 the longer the frames take. First by it grows the size below which the depth pass leaves out an object
+// (the picture stays the same), then what a lamp may add to the picture of an object and still be left out
+// (me2nx_light_pass.cpp).
+//
+// The first rule for the lamps went by an object's size and the lamp's light alone, and was wrong (run 19, a clip of the
+// user's): in a dark hall the only lamp on a crate five steps away is a dim one, so crates and people turned black and were
+// lit at once when one came near. What the eye sees is how much of an object's own light a lamp is. So now: that part, times
+// the object's size; never much for what is near; and a lamp goes and comes in steps over a third of a second, not at once.
 //
 // Sizes are the radius of an object as a part of its distance, as in me2nx_depth_pass.cpp: 0.01 is some 6 pixels at 540p.
 //
@@ -12,6 +18,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <vector>
 
 namespace me2nx::overload {
 
@@ -34,45 +41,123 @@ class Level {
   int next_ = 0;
 };
 
-// What was left out last time stays out until it is clearly larger than the limit, so that nothing flickers at it.
-template <int kBits = 11>
-class LeftOut {
- public:
-  static constexpr float kBack = 1.35f;
-  // Whether what is called `key` (not 0) and has this size is to be left out.
-  bool Ask(uint32_t key, float size, float limit) {
-    uint32_t& out = keys_[(key * 2654435761u) >> (32 - kBits)];
-    const bool was = out == key, now = size < (was ? limit * kBack : limit);
-    if (now) out = key;
-    else if (was) out = 0;
-    return now;
-  }
-
- private:
-  uint32_t keys_[1 << kBits] = {};
-};
-
-// How much a lamp does to the picture of an object: the size of what it lights there, smaller for a dim light.
 struct Lamp {
   float at[3], radius, falloff, brightness;  // brightness: of its brightest colour
+  bool spot = false;
+  float forward[3] = {}, outer = 0.0f, widen = 0.0f;  // a spot's: the cosine of its edge; 1 / (that of its full light - outer)
 };
 struct Object {
   float middle[3], half[3], radius;
 };
-// zoom: FSceneView's +496, by which the game multiplies distances (less than 1 when it is zoomed in).
-inline float LampSize(const Lamp& lamp, const Object& o, const float (&eye)[3], float zoom) {
-  float away = 0.0f, reach = 0.0f;
+// How bright a lamp is on an object: at most, on the side the player sees; and what surely all of that side has of it.
+struct Light {
+  float most, sure;
+};
+inline Light LightOn(const Lamp& lamp, const Object& o, const float (&eye)[3]) {
+  float near2 = 0.0f, far2 = 0.0f, lamp2 = 0.0f, eye2 = 0.0f, both = 0.0f, along = 0.0f;
   for (int i = 0; i < 3; ++i) {
-    const float e = o.middle[i] - eye[i], l = std::max(0.0f, std::abs(o.middle[i] - lamp.at[i]) - o.half[i]);
-    away += e * e, reach += l * l;
+    const float l = lamp.at[i] - o.middle[i], e = eye[i] - o.middle[i], away = std::abs(l);
+    const float n = std::max(0.0f, away - o.half[i]), f = away + o.half[i];
+    near2 += n * n, far2 += f * f, lamp2 += l * l, eye2 += e * e, both += l * e, along -= l * lamp.forward[i];
   }
-  away = std::sqrt(away);
-  const float lit = std::min(o.radius, lamp.radius);
-  if (!(away > 2.0f * o.radius)) return 1e9f;  // before the player's nose, or not a number
-  const float fade = std::max(0.0f, 1.0f - reach / (lamp.radius * lamp.radius));  // at its nearest point, as the shaders
-  const float light = lamp.brightness * (lamp.falloff > 0.0f ? std::pow(fade, lamp.falloff) : 1.0f);
-  return lit / (away * zoom) * std::sqrt(std::max(0.0f, light));
+  const float r2 = lamp.radius * lamp.radius;
+  const auto fade = [&](float d2) {  // as the shaders
+    const float f = std::max(0.0f, 1.0f - d2 / r2);
+    return f > 0.0f && lamp.falloff > 0.0f ? std::pow(f, lamp.falloff) : f > 0.0f ? 1.0f : 0.0f;
+  };
+  Light light{lamp.brightness * fade(near2), lamp.brightness * fade(far2)};
+  const float lamp_away = std::sqrt(lamp2), eye_away = std::sqrt(eye2);
+  const bool apart = lamp_away > 1.5f * o.radius && eye_away > 1.5f * o.radius;
+  if (!apart) light.sure = 0.0f;  // the lamp is at it, or the player: one part of it is lit, another not
+  if (apart && lamp.spot) {
+    const auto cone = [&](float cosine) {
+      const float c = std::clamp((cosine - lamp.outer) * lamp.widen, 0.0f, 1.0f);
+      return c * c;
+    };
+    const float c = std::clamp(along / lamp_away, -1.0f, 1.0f), s = std::sqrt(1.0f - c * c);
+    const float s_wide = o.radius / lamp_away, c_wide = std::sqrt(1.0f - s_wide * s_wide);
+    light.most *= c >= c_wide ? 1.0f : cone(c * c_wide + s * s_wide);
+    light.sure *= cone(c * c_wide - s * s_wide);
+  }
+  if (apart) {
+    const float facing = both / (lamp_away * eye_away);  // 1: the lamp is on the player's side of it, -1: behind it
+    light.most *= std::max(0.25f, 0.5f + 0.5f * facing);
+    light.sure *= std::max(0.0f, facing);
+  }
+  return light;
 }
+
+// zoom: FSceneView's +496, by which the game multiplies distances (less than 1 when it is zoomed in).
+inline float SizeOf(const Object& o, const float (&eye)[3], float zoom) {
+  float away = 0.0f;
+  for (int i = 0; i < 3; ++i) away += (o.middle[i] - eye[i]) * (o.middle[i] - eye[i]);
+  return o.radius / (std::max(std::sqrt(away), 0.5f * o.radius) * zoom);
+}
+
+// What an object of this size loses to the eye without a lamp: the lamp's part of its light, times its size. `others`: what it
+// surely has from other lamps. They count for six times this one at most, so that what is near (a radius of some 60 pixels and
+// more, by the limit in me2nx_light_pass.cpp) keeps every lamp, whatever is not known here: shadows, which way a wall looks.
+inline float Shows(float size, float most, float others) {
+  constexpr float kDark = 0.02f, kOthers = 6.0f;  // kDark: next to this much light nobody misses any
+  return most > 0.0f ? size * most / (most + std::min(others, kOthers * most) + kDark) : 0.0f;
+}
+
+// The lamps on each object, by its number in the scene: what all of them surely gave it in the last frame.
+class Lit {
+ public:
+  struct One {
+    uint32_t object = 0, frame = 0, lamp = 0;
+    float now = 0.0f, before = 0.0f;
+    bool known = false;  // `before` is of a whole frame
+    uint8_t part = 3;    // of this lamp, as Parts says
+  };
+  // The object's, for this frame; 0: a number that cannot be.
+  One* At(uint32_t number, uint32_t object, uint32_t frame) {
+    if (number >= 1u << 18) return nullptr;
+    if (number >= all_.size()) all_.resize(number + 1024);
+    One& o = all_[number];
+    if (o.object != object || frame - o.frame > 8) o = {object, frame};
+    else if (o.frame != frame) o.before = o.now, o.known = true, o.now = 0.0f, o.lamp = 0, o.frame = frame;
+    return &o;
+  }
+
+ private:
+  std::vector<One> all_;
+};
+
+// How much of each lamp each object gets: 3 thirds (all), 2, 1 or 0. It goes in seven frames and comes back in fourteen.
+class Parts {
+ public:
+  static constexpr uint32_t kAll = 3;
+  static constexpr float kBack = 1.35f;  // what is left out stays out until it would show clearly more than the limit
+  // key: of the lamp and the object, not 0. known: whether `shows` is more than a guess (Lit); until then it has all of it.
+  uint32_t Ask(uint32_t key, uint32_t frame, float shows, float limit, bool known) {
+    One* const set = &all_[(key * 2654435761u) >> (32 - kBits) << 1];
+    One* p = set[0].key == key ? set : set[1].key == key ? set + 1 : nullptr;
+    if (!p || frame - p->frame > 8) {  // it has just come into view: nobody saw it otherwise
+      if (!p) p = set + (frame - set[1].frame > frame - set[0].frame);
+      *p = {key, frame, kWhole, false, true};
+    } else if (p->frame == frame) {
+      return Third(p->light);
+    }
+    p->frame = frame;
+    p->out = known && shows < (p->out ? limit * kBack : limit);
+    if (p->fresh) p->light = p->out ? 0 : kWhole, p->fresh = !known;
+    else p->light = uint8_t(p->out ? std::max(0, p->light - 2) : std::min<int>(kWhole, p->light + 1));
+    return Third(p->light);
+  }
+
+ private:
+  static constexpr int kBits = 12;
+  static constexpr uint8_t kWhole = 14;
+  static uint32_t Third(uint32_t light) { return light == 0 ? 0 : light == kWhole ? 3 : light <= kWhole / 2 ? 1 : 2; }
+  struct One {
+    uint32_t key, frame;
+    uint8_t light;
+    bool out, fresh;
+  };
+  One all_[2 << kBits] = {};
+};
 
 // For the log: how many of what was asked about are below each size.
 struct Sizes {
