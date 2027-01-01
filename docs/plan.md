@@ -119,7 +119,29 @@ thread 32 and the XMA decoder 12), while the game's thread works 20 to 25. What 
   speakers are stereo (`audio_speaker_config = 2`), and the mixing [`sub_82E40AD0`] and the resampling [`sub_82E4A188`, `sub_82E4A510`]
   are native (`me2nx_sound.h`, `me2nx_native_sound`; the same samples as the game's code in `tools/tests/native_cpu`).
 
-Still open: "level scripts" of 25 to 28 ms every 5 to 8 seconds, and the game thread's longest frames (a log with "Full" of a fight).
+**Run 11 (that build, with stacks):** mostly 29.4 to 30 frames a second; no crash; collections every 30 seconds only. The sound was
+worse: voices as if through a tin. In stereo Wwise uses another reverb [`sub_82E82CF8`, `sub_82E85E28`: fewer lines, and the front
+speakers' share of it is missing] and another limiter [`sub_82E7F240`], which held everything at 1.8 where six channels go to 2.6.
+
+- **Six channels again**; what is long in them is native: the reverb's lines [`sub_82E86220`], its first echoes [`sub_82E85600`], its sum
+  [`sub_82E86A78`] and the limiter [`sub_82E7FF00`] (`me2nx_reverb.h`, 3 to 7 times as fast on a computer). `tools/tests/native_ref`
+  runs them beside the game's own, as the converter made them.
+
+**Wide areas** (11:06:44, up to 2,784 draws a frame, 43 to 50 ms): the thread that draws is the limit, with 37 to 43 ms; the GPU has 24
+to 27, the game thread 16 to 20, and the render thread waits 13 ms. Of a frame's 37 ms: Umbra's walk with the scene in colour and
+its depth pass 19, the lights 11; seen across both, the draws' capture 7, materials 5.7. Changed (not measured on the console yet):
+
+- **It waited 3 to 7 ms for its turn** on core 2, which it shared with sound, physics and loading at the same priority: it goes first
+  now (`me2nx_draw_priority`, 0x3A), and sound and physics begin on core 3 (`switch_guest_thread_cores`).
+- **Waking the render thread cost it 2 ms**, 27 times a frame: that thread looks for work itself, every 0.1 ms
+  (`me2_renut_ring_nap_us`, `[ring-nap]`).
+- **The depth pass leaves out what is small** (`me2nx_depth_pass.cpp`, `[me2nx-depth]`): a radius under 5 % of the distance.
+- For the next build: materials in native code (`me2nx_material.h`, the same bits as the game's; `tools/tests/native_ref/material.py`).
+
+**Single long frames** of run 11, 50 to 90 ms, some ten in five minutes: a panel of the HUD is opened, and the game makes its Flash
+movie anew and runs its scripts [`sub_82738190`, `sub_827387D8`, `sub_82B15FC8`]: 15 to 30 ms each. No short cut found; a profile with
+fights and panels in it should make the interpreter faster. Others: a collection (34 to 64 ms), textures made when an area is seen
+for the first time (`createTexture`: 31 ms in one frame).
 
 ## Looking into a problem
 

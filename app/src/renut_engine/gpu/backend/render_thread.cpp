@@ -69,6 +69,16 @@ REXCVAR_DEFINE_INT32(sa2_renut_ring_spin_us, 0, "SA2/Renderer",
                      "sleeps, so the game's draws need not wake it; 0 = it sleeps at once")
     .range(0, 2000)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// ME2-NX (2027-01-01, run 11, a wide fight with up to 2,784 draws a frame): the thread that draws was the frame's limit
+// (37 to 43 ms), and 2.0 ms of it went on waking this thread, 27 times a frame: most items there are not draws (the
+// occlusion queries' begin and end), and each of those wakes it at once. This thread has 13 ms to spare, so it looks for
+// work itself: after the poll above it sleeps this long at a time and looks again, and only after kNapsInAll without
+// any does it wait to be woken. Work is found at most that much later. Lock-free ring only.
+REXCVAR_DEFINE_INT32(me2_renut_ring_nap_us, 0, "ME2/Renderer",
+                     "Renut's render thread, when it has caught up, sleeps this long at a time (microseconds) and looks "
+                     "for work itself, so that the game's drawing thread need not wake it; 0 = it waits to be woken")
+    .range(0, 1000)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -293,6 +303,10 @@ void RunRing() {
   static const int64_t spin_us = REXCVAR_GET(sa2_renut_ring_spin_us);
   uint64_t spin_hits = 0, spin_sleeps = 0;
   Clock::time_point spin_report = Clock::now();
+  static const int64_t nap_us = REXCVAR_GET(me2_renut_ring_nap_us);
+  constexpr std::chrono::milliseconds kNapsInAll{6};
+  uint64_t naps = 0, nap_hits = 0, nap_sleeps = 0;
+  Clock::time_point nap_report = spin_report;
   for (;;) {
     // sa2_renut_ring_spin_us: caught up; poll a little before saying "asleep" (see the cvar).
     if (spin_us > 0 && !RingReady(pos) && !(g_ring_spin_ab_off && g_ring_spin_ab_off())) {
@@ -309,6 +323,21 @@ void RunRing() {
                   spin_hits + spin_sleeps, spin_us, spin_hits, spin_sleeps);
         spin_hits = spin_sleeps = 0;
         spin_report = until;
+      }
+    }
+    // me2_renut_ring_nap_us: short sleeps before the long one. g_waiting stays false, so no push makes a kernel call.
+    if (nap_us > 0 && !RingReady(pos)) {
+      const Clock::time_point until = Clock::now() + kNapsInAll;
+      do {
+        std::this_thread::sleep_for(std::chrono::microseconds(nap_us));
+        ++naps;
+      } while (!RingReady(pos) && Clock::now() < until);
+      ++(RingReady(pos) ? nap_hits : nap_sleeps);
+      if (until - nap_report >= std::chrono::seconds(10)) {
+        RGPU_INFO("[ring-nap] 10 s: {} naps of {} us; work came within {} ms for {} of {} waits (no wake)", naps, nap_us,
+                  kNapsInAll.count(), nap_hits, nap_hits + nap_sleeps);
+        naps = nap_hits = nap_sleeps = 0;
+        nap_report = until;
       }
     }
     if (!RingReady(pos)) {

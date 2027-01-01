@@ -10,6 +10,8 @@
 // - sub_822C1E88, the next object of a class among all of them, when a script asks. me2nx_object_names.h.
 // - sub_8279C5E8, the number of a name. me2nx_object_names.h.
 //
+// - sub_82335DB0, the thread that draws: it goes before the game's other threads on its core.
+//
 // And what every thread does all the time: sub_82D55AA0, sub_82D51500 and sub_82D55A00 are the game's memcpy, memmove and
 // memset: eight bytes at a time, and one at a time from an odd address.
 //
@@ -43,8 +45,14 @@ REXCVAR_DEFINE_BOOL(me2nx_gc_all_cores, true, "ME2/CPU",
                     "The threads that search for unused objects may use the main thread's core while it waits for them")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+REXCVAR_DEFINE_BOOL(me2nx_draw_priority, true, "ME2/CPU",
+                    "The game's drawing thread goes before its sound, physics and loading threads where they share a core; "
+                    "off = they take turns of 10 ms")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 #if REX_PLATFORM_SWITCH
 REXCVAR_DECLARE(bool, switch_main_core_spin);
+extern "C" void RexSwitchSetCurrentThreadPriority(int priority);  // sdk/src/core/threading_switch.cpp
 extern "C" void RexThreadSetAloneOnCore(bool alone);  // sdk/src/core/threading_posix.cpp
 extern "C" void RexSetGuestThreadBoost(uint32_t entry, int priority, uint32_t mask, bool on);  // sdk/src/system/xthread.cpp
 #endif
@@ -59,6 +67,7 @@ REX_EXTERN(__imp__sub_823362B8);  // after a full purge: waits for the rendering
 REX_EXTERN(__imp__sub_822C1E88);  // the next object of a class
 REX_EXTERN(__imp__sub_8279C5E8);  // FName::Init
 REX_EXTERN(__imp__sub_82D55AA0);  // memcpy
+REX_EXTERN(__imp__sub_82335DB0);  // FRenderingThread::Run
 
 namespace {
 
@@ -344,4 +353,24 @@ REX_HOOK_RAW(sub_82D51500) {
 REX_HOOK_RAW(sub_82D55A00) {
   me2nx::tree::OnWrite(base, ctx.r3.u32, ctx.r5.u32, "memset");
   std::memset(At(base, ctx.r3.u32), int(ctx.r4.u32 & 0xFF), ctx.r5.u32);
+}
+
+// The thread that draws, from its first command to its last [sub_82335DB0(the thread)]. All of the game's threads have the
+// console's lowest priority, where the system changes between them every 10 ms; in a wide fight this one needs the whole
+// frame, and waited 3 to 7 ms of it for sound, physics and loading on core 2 (run 11). One step above them it goes first
+// there, and they go on on the other cores. It never keeps a core without working: its waits sleep (the SDK's MaybeYield),
+// and a section it waits for gives its owner the same priority (kernel_critsec_priority_inherit).
+REX_HOOK_RAW(sub_82335DB0) {
+#if REX_PLATFORM_SWITCH
+  constexpr int kOthers = 0x3B, kDrawing = 0x3A;
+  const bool first = REXCVAR_GET(me2nx_draw_priority);
+  if (first) {
+    RexSwitchSetCurrentThreadPriority(kDrawing);
+    REXLOG_INFO("[me2nx-cpu] the drawing thread goes before the game's others (priority {:#x}, theirs {:#x})", kDrawing, kOthers);
+  }
+  __imp__sub_82335DB0(ctx, base);
+  if (first) RexSwitchSetCurrentThreadPriority(kOthers);
+#else
+  __imp__sub_82335DB0(ctx, base);
+#endif
 }

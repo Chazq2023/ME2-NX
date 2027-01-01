@@ -213,9 +213,14 @@ class Me2nxApp : public rex::ReXApp {
            // ME2-NX (2027-01-01): the render thread is faster than the thread that draws, so it caught up and slept some 170
            // times a frame, and each time the drawing thread had to wake it: 0.5 to 1 ms of the slow frames (run 6).
            "sa2_renut_ring_spin_us = 40\n"
-           // ME2-NX (2027-01-01): a console with two speakers, which is what the Switch's output has. The game then mixes
-           // its sounds for two instead of six (Wwise; me2nx_native_sound.cpp has the rest).
-           "audio_speaker_config = 2\n"
+           // ... and after those 40 us it looks for work itself every 0.1 ms instead of being woken: still 2 ms of a frame
+           // with many draws (run 11).
+           "me2_renut_ring_nap_us = 100\n"
+           // The sound (Wwise, 82E12D80: a third of a core) and physics (830463B0) shared core 2 with the thread that
+           // draws, which is the limit where much is in view (run 11: 3 to 7 ms of a slow frame it waited for its turn).
+           // They begin on core 3 now, which has room, and may still go to the others; without the forwarder there is no
+           // core 3, only 1 and 2. The drawing thread also goes first: me2nx_draw_priority.
+           "switch_guest_thread_cores = \"82E12D80:E:3,830463B0:E:3\"\n"
            // The velocity target of the motion blur (16_16) keeps 0 to 1 with 0.5 for "still" and is resolved without an
            // exponent bias. The bias of 5 that an older port adds to such resolves made every value 32 times larger: every
            // moving mesh was blurred at the greatest speed (ME1-NX, run 6). Mass Effect 2 gives a bias only to its
