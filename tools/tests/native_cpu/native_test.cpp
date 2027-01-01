@@ -12,6 +12,7 @@ REX_HOOK_RAW(sub_8249B9D8);
 #include "sa2_capture.h"
 void me2nx::tree::Written(const uint8_t*, uint32_t, uint32_t, const char*) {}  // nothing is watched here
 std::atomic<uint64_t> g_sa2_game_frames{0};
+std::atomic<uint32_t> me2nx::memory::g_deleting{};
 
 namespace {
 using GameCode = void (*)(uint32_t address, PPCContext* ctx);
@@ -49,6 +50,8 @@ GAME(827AFE00) GAME(827AF930) GAME(827A2680) GAME(8249B988) GAME(822B0F58) GAME(
 GAME(8279C5E8) GAME(82D55AA0) GAME(8253A830) GAME(825399E0) GAME(82555668) GAME(825B2100) GAME(822C1CC0)
 GAME(8254C078) GAME(8255BDE8) GAME(8249B9D8) GAME(82615420) GAME(82348BB0)
 GAME(82E40AD0) GAME(82E4A188) GAME(82E4A510)
+GAME(82E86220) GAME(82E85600) GAME(82E86A78) GAME(82E7FF00)  // the echo and the limiter: tools/tests/native_ref
+GAME(82335DB0) GAME(825D9FD0) GAME(830463B0)  // threads and the physics, not called here
 #undef GAME
 #define GAME(address) \
   extern "C" void sub_##address(PPCContext& ctx, uint8_t* base) { Fixed<0x##address##u>(ctx, base); }
