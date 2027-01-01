@@ -137,11 +137,23 @@ its depth pass 19, the lights 11; seen across both, the draws' capture 7, materi
   (`me2_renut_ring_nap_us`, `[ring-nap]`).
 - **The depth pass leaves out what is small** (`me2nx_depth_pass.cpp`, `[me2nx-depth]`): a radius under 5 % of the distance.
 - For the next build: materials in native code (`me2nx_material.h`, the same bits as the game's; `tools/tests/native_ref/material.py`).
-  And a draw's state is compared only where Direct3D marked a change, 6 to 20 parts of 39 (`me2nx_delta_tags`; every 16th draw
+  And a draw's state is compared only where Direct3D marked a change, 6 to 30 parts of 39 (`me2nx_delta_tags`; every 16th draw
   compares all, and says so in the log when a mark was missing: `[watch] unmarked`).
 - For the next build, against single long frames: the next 64 MB block for textures is made ahead, on another thread
   (`makeSpareImageChunk`; 23 to 31 ms, four or five times a session), and the regular collection comes every 120 seconds while
   128 MB are free (`me2nx_collect_seconds`).
+
+**Run 12 (six channels, the wide areas' changes, logging off):** the game crashed in the comic after the prologue, while it deleted
+the objects of the level before [`sub_827AF930` ← `sub_8247FD68`]: an object's text was "at" 0x4400FD25, which is a number (516.0). Run
+9's crash was of the same kind (a number in a list of addresses, and that list longer than the allocator's blocks there). So memory
+had two owners both times. Checked and ruled out: the native shadow volumes, skeletons, copies and late answers, the locks, lost
+vector registers. **The cause is not known.** One that fits: the allocator [`sub_82852700`] keeps, in a free block, the next free one and
+how many follow; whoever still counts there after the block was freed makes it give out the neighbour, which is in use.
+
+- **The memory guard** (`me2nx_memory_guard.{h,cpp}`, always on, `tools/tests/memory_guard`): a bit for each block in use. What is not in
+  use is not freed, what is in use is not given out again, and the first twelve cases are written to `logs/rex/rex_memory.log`, with
+  logging off too: who did it, and who had and freed the blocks beside it. A crash report (`rex_crash.log`) now has the game's
+  memory around the registers and the same facts about it. Not measured on the console yet.
 
 **Single long frames** of run 11, 50 to 90 ms, some ten in five minutes: a panel of the HUD is opened, and the game makes its Flash
 movie anew and runs its scripts [`sub_82738190`, `sub_827387D8`, `sub_82B15FC8`]: 15 to 30 ms each. No short cut found; a profile with

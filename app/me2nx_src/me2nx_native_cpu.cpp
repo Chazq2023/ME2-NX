@@ -31,6 +31,7 @@
 #include <rex/ppc.h>
 
 #include "me2nx_collision_watch.h"
+#include "me2nx_memory_guard.h"
 #include "me2nx_object_names.h"
 #include "me2nx_tick.h"
 
@@ -209,7 +210,9 @@ REX_HOOK_RAW(sub_827AF930) {
       const bool work = lost(obj);
       if (work) {
         if (ask(obj, 52)) {
+          me2nx::memory::g_deleting.store(obj, std::memory_order_relaxed);
           Call(__imp__sub_827A2680, ctx, base, obj);
+          me2nx::memory::g_deleting.store(0, std::memory_order_relaxed);
         } else {
           Call(__imp__sub_8249B988, ctx, base, kWaiting, kPurgeIndex);
           Store(base, kWaitingCount, Load(base, kWaitingCount) + 1);
@@ -257,7 +260,9 @@ REX_HOOK_RAW(sub_827AF930) {
         const uint32_t before = Load(base, kFreeingFlagged);
         Store(base, kFreeingFlagged, (Load(base, obj + 12) & 0x200) != 0);
         Store(base, kFreeing, 1);
+        me2nx::memory::g_deleting.store(obj, std::memory_order_relaxed);
         ask(obj, 8, 1);
+        me2nx::memory::g_deleting.store(0, std::memory_order_relaxed);
         Store(base, kFreeingFlagged, before);
         Store(base, kFreeing, 0);
         Store(base, kObjectsPurged, Load(base, kObjectsPurged) + 1);

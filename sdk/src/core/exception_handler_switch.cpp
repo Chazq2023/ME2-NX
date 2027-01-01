@@ -137,6 +137,11 @@ uint32_t g_rex_exc_neon_fix = 1;
  */
 bool (*g_rex_hot_read_hook)(uint64_t host_address) = nullptr;
 uint64_t g_rex_hot_read_unwatches = 0;
+/*
+ * ME2-NX (2027-01-01): what the program adds to a crash report about an address of the game's memory that a register had (0:
+ * about the whole). It must not allocate.
+ */
+void (*g_rex_crash_more)(uint32_t address, void (*say)(const char*)) = nullptr;
 }
 
 static_assert(sizeof(ThreadExceptionDump) <= REX_EXC_DUMP,
@@ -609,6 +614,35 @@ extern "C" void RexSwitchCrashLog(const char* reason, const ThreadExceptionDump*
   ScanStack(b, ctx ? ctx->sp.x : stack, base, text_lo, text_hi);
   Append(b, "\n");
   WriteCrashFile(b.data, b.len);
+  // ME2-NX (2027-01-01): the game's memory where the registers point to, as its address or as the program's. Second, as the
+  // first part must be in the file whatever happens here.
+  if (const uint8_t* const memory = ctx ? RexGmBase() : nullptr) {
+    b.len = 0;
+    static const auto say = [](const char* text) { Append(b, "%s", text); };
+    if (g_rex_crash_more) g_rex_crash_more(0, [](const char* text) { say(text); });
+    uint32_t seen[29];
+    int count = 0;
+    for (int i = 0; i < 29; ++i) {
+      const uint64_t v = ctx->cpu_gprs[i].x;
+      const uint64_t host = reinterpret_cast<uint64_t>(memory);
+      const uint64_t a = v >= host && v < host + RexGmSize() ? v - host : v;
+      if (a < 0x10000 || a >> 32) continue;
+      const uint32_t from = (static_cast<uint32_t>(a) & ~31u) - 32;
+      if (std::find(seen, seen + count, from) != seen + count || !QueryReadable(host + from, 160, &mi)) continue;
+      seen[count++] = from;
+      Append(b, "x%d: the game's %08" PRIx64 "\n", i, a);
+      if (g_rex_crash_more) g_rex_crash_more(static_cast<uint32_t>(a) & ~3u, [](const char* text) { say(text); });
+      for (uint32_t row = 0; row < 160; row += 32) {
+        Append(b, "    %08x:", from + row);
+        for (uint32_t w = 0; w < 32; w += 4) {
+          Append(b, " %08X", __builtin_bswap32(*reinterpret_cast<const uint32_t*>(memory + from + row + w)));
+        }
+        Append(b, "\n");
+      }
+    }
+    Append(b, "\n");
+    WriteCrashFile(b.data, b.len);
+  }
   // The log's last lines, which its writer thread had not put in the log file yet (log_file_writer).
   static char tail[12288];
   const size_t tail_len = RexLogUnwrittenTail(tail, sizeof(tail));
