@@ -220,9 +220,24 @@ class Me2nxApp : public rex::ReXApp {
            "me2_renut_ring_nap_us = 100\n"
            // The sound (Wwise, 82E12D80: a third of a core) and physics (830463B0) shared core 2 with the thread that
            // draws, which is the limit where much is in view (run 11: 3 to 7 ms of a slow frame it waited for its turn).
-           // They begin on core 3 now, which has room, and may still go to the others; without the forwarder there is no
-           // core 3, only 1 and 2. The drawing thread also goes first: me2nx_draw_priority.
-           "switch_guest_thread_cores = \"82E12D80:E:3,830463B0:E:3\"\n"
+           // So sound is on core 3, and physics on the main thread's (me2nx_physics_first; the entry here is for when that is
+           // off). Without the forwarder there is no core 3, and they go where the game's other threads do. The drawing thread
+           // has core 2 to itself before the others: me2nx_draw_core, me2nx_draw_priority.
+           //
+           // And both of the sound's threads before the game's others, which have no order among them and change every 10 ms:
+           // Wwise has 21 ms for each block, and beside two threads that load it got a third of core 3 where it needs as much at
+           // least; XAudio2 (82FD7FD0, which makes the output from it, 0.1 ms at a time, and the SDK's sound thread waits for it)
+           // stood on core 2 behind the thread that draws, which has not left that core since run 21. 20 requests it was late for in
+           // run 20, 42 in run 21, 109 in run 22. Wwise stays on core 3: on core 2 it would stop the thread that draws, on core 1
+           // it would wait for the renderer's. 0x39 and not 0x3A, because a thread that holds a lock Wwise waits for gets its
+           // priority for as long (kernel_critsec_priority_inherit), and has to come before the thread that draws too.
+           "switch_guest_thread_cores = \"82E12D80:8:3,82FD7FD0:1:0,830463B0:E:3\"\n"
+           "switch_guest_thread_priority = \"82E12D80:39,82FD7FD0:2B\"\n"
+           // The finished sound kept ready for when Wwise is late all the same (me2nx_sound_queue.cpp): 53 ms, where it was 24.
+           "audio_switch_refill_frames = 10\n"
+           // The SDK's own sound thread goes before all of them, so it may stop neither the one that draws (core 2) nor the
+           // renderer's (core 1): both fill a frame in a wide fight. The main thread's core has time left.
+           "switch_audio_core_mask = 1\n"
            // The velocity target of the motion blur (16_16) keeps 0 to 1 with 0.5 for "still" and is resolved without an
            // exponent bias. The bias of 5 that an older port adds to such resolves made every value 32 times larger: every
            // moving mesh was blurred at the greatest speed (ME1-NX, run 6). Mass Effect 2 gives a bias only to its

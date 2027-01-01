@@ -44,6 +44,7 @@ extern "C" void RexSwitchPerfThreadsSince(char *out, size_t size, double min_ms)
 extern "C" bool RexSwitchPerfWatched(int which, double ms[5]);
 // The same file: how long one of them (2: the renderer's thread) was not waiting, since the previous call.
 extern "C" bool RexSwitchPerfBusy(int which, double *ms);
+extern "C" int RexSwitchCurrentCore(void);  // sdk/src/core/threading_switch.cpp
 #endif
 
 // sdk/src/kernel/xboxkrnl/xboxkrnl_io.cpp: the game's file IO totals since the start.
@@ -84,6 +85,7 @@ struct State {
   uint32_t frames = 0, over34 = 0, over50 = 0, over67 = 0, over100 = 0, over250 = 0, spikes = 0, spikes_dropped = 0;
   double worst = 0.0, work_sum = 0.0;
   double watched[2][5] = {};  // the main thread's and the drawing thread's time (Watched)
+  uint32_t on_core[4] = {};   // at how many Swaps the drawing thread was on each core
 };
 State g_state;  // the Swap's thread only
 
@@ -155,6 +157,7 @@ void OnFrame(double work_ms, double sleep_ms) {
   double watched[2][5] = {};
 #if REX_PLATFORM_SWITCH
   static const bool spike_threads = REXCVAR_GET(me2nx_diag_spike_threads);
+  ++s.on_core[RexSwitchCurrentCore() & 3];
   if (spike_threads || me2nx::logging::On()) {
     RexSwitchPerfThreadsSince(spike_ms > 0 && work_ms >= double(spike_ms) ? threads : nullptr, sizeof(threads), 2.0);
     for (int t = 0; t < 2; ++t)
@@ -225,8 +228,10 @@ void OnFrame(double work_ms, double sleep_ms) {
               double(io.us_reads - s.w_io.us_reads) / 1000.0, io.opens - s.w_io.opens,
               double(io.us_opens - s.w_io.us_opens) / 1000.0);
   if (s.frames && s.watched[1][0] > 0.0)
-    REXLOG_INFO("[threads] a frame (ms): the main thread {}; the drawing thread {}", Watched(s.watched[0], 1.0 / s.frames),
-                Watched(s.watched[1], 1.0 / s.frames));
+    REXLOG_INFO("[threads] a frame (ms): the main thread {}; the drawing thread {}; it was on core 0 1 2 3 at {} {} {} {} Swaps",
+                Watched(s.watched[0], 1.0 / s.frames), Watched(s.watched[1], 1.0 / s.frames), s.on_core[0], s.on_core[1],
+                s.on_core[2], s.on_core[3]);
+  std::fill(std::begin(s.on_core), std::end(s.on_core), 0u);
   std::fill(&s.watched[0][0], &s.watched[0][0] + 10, 0.0);
   s.window_start = now;
   s.w_io = io;

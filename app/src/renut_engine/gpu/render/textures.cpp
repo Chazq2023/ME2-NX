@@ -365,23 +365,36 @@ uint64_t SampleHash(const TextureFetch &fetch, HostTexture &t) {
   KnowGuestExtent(fetch, t);
   alignas(64) uint8_t gathered[2 * (2 * kSampleEndBytes + kSampleProbes * kSampleProbeBytes)];
   uint32_t at = 0;
+  // ME2-NX (2027-01-01): all of it is asked for before any of it is read, so the slow memory answers together and not one
+  // after the other; and each span is one line of the cache, not parts of two.
+  struct Piece {
+    const uint8_t *data;
+    uint32_t bytes;
+  } pieces[2 * (2 + kSampleProbes)];
+  uint32_t count = 0;
+  const auto want = [&](const uint8_t *data, uint32_t bytes) {
+    for (uint32_t line = 0; line < bytes; line += 64)
+      __builtin_prefetch(data + line);
+    pieces[count++] = {data, bytes};
+  };
   for (u32 i = 0; i < 2; ++i) {
     const uint32_t page = t.sample_pages[i], size = t.sample_sizes[i];
     if (!page || !size)
       continue;
     const auto *data = GuestPhysicalPtr<const uint8_t>(page << 12);
     const uint32_t n = std::min<uint32_t>(size, kSampleEndBytes);
-    std::memcpy(gathered + at, data, n);
-    std::memcpy(gathered + at + n, data + size - n, n);
-    at += 2 * n;
+    want(data, n);
+    want(data + size - n, n);
     if (size > 2 * n + kSampleProbeBytes) {
       const uint32_t span = size - 2 * n - kSampleProbeBytes;
-      for (uint32_t p = 1; p <= kSampleProbes; ++p) {
-        const uint32_t offset = n + uint32_t(uint64_t(span) * p / (kSampleProbes + 1));
-        std::memcpy(gathered + at, data + offset, kSampleProbeBytes);
-        at += kSampleProbeBytes;
-      }
+      for (uint32_t p = 1; p <= kSampleProbes; ++p)
+        want(data + (n + uint32_t(uint64_t(span) * p / (kSampleProbes + 1))) / kSampleProbeBytes * kSampleProbeBytes,
+             kSampleProbeBytes);
     }
+  }
+  for (uint32_t i = 0; i < count; ++i) {
+    std::memcpy(gathered + at, pieces[i].data, pieces[i].bytes);
+    at += pieces[i].bytes;
   }
   return at ? banjo::renut_gpu::ContentHash64(gathered, at) : 0;  // banjo-nx: banjo_renut_pmull_hash
 }
@@ -412,11 +425,30 @@ bool ExtentClean(HostTexture &t, uint64_t proven) {
   return clean;
 }
 
+// ME2-NX (2027-01-01): still_texture.h. What it has saved, for the log: checks by their lines, whole, and the whole ones' bytes.
+uint64_t g_still_lines = 0, g_still_whole = 0, g_still_bytes = 0;
+uint64_t StillHash(const TextureFetch &fetch, HostTexture &t) {
+  const uint32_t bytes = (t.sample_pages[0] ? t.sample_sizes[0] : 0) + (t.sample_pages[1] ? t.sample_sizes[1] : 0);
+  if (t.uploaded && t.still.LinesEnough(g_frame, bytes, t.sample_pages[0], t.lock_driven ? t.unlock_frame : 0) &&
+      SampleHash(fetch, t) == t.still.Lines()) {
+    ++g_still_lines;
+    return t.content_hash;
+  }
+  ++g_still_whole, g_still_bytes += bytes;
+  const uint64_t hash = ContentHash(fetch, t);
+  if (t.still.Whole(g_frame, t.uploaded && hash == t.content_hash))
+    t.still.Lines(SampleHash(fetch, t));
+  return hash;
+}
+
 // The content check's hash (SampleHash of a tiled texture, ContentHash of a linear one), or the last one taken when
 // the cards prove the bytes unchanged since: then the bytes are those hashed, and so would the hash be.
 uint64_t CheckedHash(const TextureFetch &fetch, HostTexture &t, bool sampled) {
   KnowGuestExtent(fetch, t);
   const bool cards = banjo::renut_gpu::StoreCardsOn();
+  // ME2-NX (2027-01-01): a tiled texture to be read whole: one byte a texel, or seen to change (still_texture.h).
+  if (!sampled && !cards && fetch.Tiled())
+    return StillHash(fetch, t);
   if (cards && ExtentClean(t, t.hash_interval)) {
     t.hash_interval = CardsInterval();
     // The bytes the hash would have read: all of a linear texture; SampleHash's ends and spans of a tiled one.
@@ -1510,6 +1542,11 @@ void AdvanceTextureFrameLocked() {
   }
   if (g_frame % 300 == 0)
     StreamReportLocked();  // me2-nx-deko (2026-10-31): [tex-stream]
+  if (g_frame % 300 == 0 && g_still_lines + g_still_whole) {
+    RGPU_INFO("[tex-still] textures to be read whole, 300 frames: {} checks by their lines, {} whole ({:.1f} MB a frame)", g_still_lines,
+              g_still_whole, double(g_still_bytes) / 300.0 / double(1u << 20));
+    g_still_lines = g_still_whole = g_still_bytes = 0;
+  }
   if (g_frame % kEvictCheckFrames == 0)
     EvictIdleTexturesLocked();
   // banjo-nx: banjo_renut_memory_policy.

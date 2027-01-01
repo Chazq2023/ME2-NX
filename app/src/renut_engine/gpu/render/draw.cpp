@@ -984,9 +984,17 @@ uint64_t SparseHash(const u8 *p, size_t n) {
   if (n <= kSparseLine * kSparseLines * 2)
     return banjo::renut_gpu::ContentHash64(p, n);
   const size_t step = (n - kSparseLine) / (kSparseLines - 1);
+  // ME2-NX (2027-01-01): 1,500 of these a frame, 1.5 ms of the renderer's thread: all lines are asked for before the first is
+  // read, and those between the ends begin where a line of the cache does, so that each is one of them and not two.
+  const u8 *line[kSparseLines];
+  for (size_t i = 0; i < kSparseLines; ++i) {
+    const auto at = reinterpret_cast<uintptr_t>(p + i * step);
+    line[i] = reinterpret_cast<const u8 *>(i && i + 1 < kSparseLines ? at & ~uintptr_t(kSparseLine - 1) : at);
+    __builtin_prefetch(line[i]);
+  }
   uint64_t h = n;
   for (size_t i = 0; i < kSparseLines; ++i)
-    h = banjo::renut_gpu::ContentHash64(p + i * step, kSparseLine, h);
+    h = banjo::renut_gpu::ContentHash64(line[i], kSparseLine, h);
   return h;
 }
 

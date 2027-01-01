@@ -53,6 +53,10 @@ REXCVAR_DEFINE_BOOL(me2nx_physics_steps, true, "ME2/CPU",
                     "A slow frame does not make more steps of the physics than one at 30 fps, but longer ones; off = the game's "
                     "rule: one each 20 ms")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_INT32(me2nx_draw_core, 2, "ME2/CPU",
+                     "The only core the game's drawing thread runs on; -1 = any but the main thread's, as the system likes")
+    .range(-1, 3)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(me2nx_draw_priority, true, "ME2/CPU",
                     "The game's drawing thread goes before its sound, physics and loading threads where they share a core; "
                     "off = they take turns of 10 ms")
@@ -61,7 +65,7 @@ REXCVAR_DEFINE_BOOL(me2nx_draw_priority, true, "ME2/CPU",
 #if REX_PLATFORM_SWITCH
 REXCVAR_DECLARE(bool, switch_main_core_spin);
 extern "C" void RexSwitchSetCurrentThreadPriority(int priority);  // sdk/src/core/threading_switch.cpp
-extern "C" bool RexSwitchPinCurrentThreadToCore(int core);
+extern "C" bool RexPinCurrentGuestThread(int core);  // sdk/src/system/xthread.cpp
 extern "C" unsigned long long RexSwitchProcessCoreMask(void);
 extern "C" void RexSwitchPerfWatchThisThread(int which);  // sdk/src/ui/switch_perf.cpp: 0 the main thread, 1 the one that draws
 extern "C" void RexThreadSetAloneOnCore(bool alone);  // sdk/src/core/threading_posix.cpp
@@ -377,6 +381,10 @@ REX_HOOK_RAW(sub_82D55A00) {
 // frame, and waited 3 to 7 ms of it for sound, physics and loading on core 2 (run 11). One step above them it goes first
 // there, and they go on on the other cores. It never keeps a core without working: its waits sleep (the SDK's MaybeYield),
 // and a section it waits for gives its owner the same priority (kernel_critsec_priority_inherit).
+//
+// And it stays on core 2. Until run 20 it could go to cores 1 and 3 too, and the system moved it there whenever one was idle for a
+// moment: then the sound's decoder on core 3, or the renderer's thread on core 1, which both go before it, stopped it each time
+// they had work, 5 to 9 ms of a slow frame.
 REX_HOOK_RAW(sub_82335DB0) {
 #if REX_PLATFORM_SWITCH
   constexpr int kOthers = 0x3B, kDrawing = 0x3A;
@@ -386,6 +394,8 @@ REX_HOOK_RAW(sub_82335DB0) {
     RexSwitchSetCurrentThreadPriority(kDrawing);
     REXLOG_INFO("[me2nx-cpu] the drawing thread goes before the game's others (priority {:#x}, theirs {:#x})", kDrawing, kOthers);
   }
+  if (const int core = REXCVAR_GET(me2nx_draw_core); core >= 0)
+    REXLOG_INFO("[me2nx-cpu] the drawing thread {} core {}", RexPinCurrentGuestThread(core) ? "stays on" : "COULD NOT be put on", core);
   __imp__sub_82335DB0(ctx, base);
   if (first) RexSwitchSetCurrentThreadPriority(kOthers);
 #else
@@ -397,13 +407,13 @@ REX_HOOK_RAW(sub_82335DB0) {
 // and then waits for its end: what a step waits for a core, the frame waits too. On core 3 it did: before the sound there
 // (run 15), but after its decoder (5 to 13 ms a frame) and beside the system, so after an explosion the main thread ran 16 to
 // 20 ms of each frame and waited 25 to 30 more. Its own core had nothing to do in that time. There the physics go first, and
-// it goes on when they wait.
+// it goes on when they wait. (In runs 16 to 20 they were not there yet: that core was not in their mask, and the system said no.)
 REX_HOOK_RAW(sub_830463B0) {
 #if REX_PLATFORM_SWITCH
   if (REXCVAR_GET(me2nx_physics_first)) {
-    const bool core0 = (RexSwitchProcessCoreMask() & 1) != 0 && RexSwitchPinCurrentThreadToCore(0);
+    const bool core0 = RexPinCurrentGuestThread(0);
     RexSwitchSetCurrentThreadPriority(0x3A);
-    REXLOG_INFO("[me2nx-cpu] a physics thread goes first{}", core0 ? ", on the main thread's core" : "");
+    REXLOG_INFO("[me2nx-cpu] a physics thread goes first, {}", core0 ? "on the main thread's core" : "but COULD NOT be put on the main thread's core");
   }
 #endif
   __imp__sub_830463B0(ctx, base);

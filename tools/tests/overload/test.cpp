@@ -1,4 +1,4 @@
-// me2nx_overload.h: the level follows the work and comes to rest, what is left out does not flicker, a lamp's size makes sense.
+// me2nx_overload.h: the level follows the work and comes to rest.
 //
 // clang++ -std=c++20 -O2 -I app/me2nx_src tools/tests/overload/test.cpp -o /tmp/t && /tmp/t   (on a Mac with the SDK's libc++)
 #include <cstdio>
@@ -40,35 +40,9 @@ int main() {
     Check(down > 60 && down < 200, "back to the whole picture in two to seven seconds after it");
   }
   {
-    LeftOut<> o;
-    std::mt19937 random(2);
-    std::uniform_real_distribution<float> shake(0.97f, 1.03f);
-    int changes = 0;
-    bool was = false;
-    for (int i = 0; i < 1000; ++i) {
-      const bool now = o.Ask(0x83001230u, 0.01f * shake(random), 0.01f);
-      changes += now != was, was = now;
-    }
-    Check(changes == 1 && was, "at the limit an object changes once");
-    Check(!o.Ask(0x83001230u, 0.02f, 0.01f) && !o.Ask(0x83001230u, 0.011f, 0.01f), "clearly larger it comes back and stays");
-    Check(!o.Ask(0x83001230u, 0.02f, 0.0f), "without a limit nothing is left out");
-  }
-  {
-    const float eye[3] = {0, 0, 0};
-    const Lamp lamp{{1000, 0, 0}, 300, 2, 4};
-    const Object near{{1000, 100, 0}, {20, 20, 20}, 35}, edge{{1000, 300, 0}, {20, 20, 20}, 35}, beyond{{1000, 400, 0}, {20, 20, 20}, 35},
-        wall{{1000, 0, 400}, {300, 300, 300}, 520};
-    const float n = LampSize(lamp, near, eye, 1), e = LampSize(lamp, edge, eye, 1);
-    std::printf("       in the light %.4f, at its edge %.4f, beyond %.4f, a wall %.4f\n", n, e, LampSize(lamp, beyond, eye, 1),
-                LampSize(lamp, wall, eye, 1));
-    Check(n > e && e > 0 && LampSize(lamp, beyond, eye, 1) == 0, "less at the lamp's edge, nothing beyond it");
-    Check(LampSize(lamp, wall, eye, 1) > 0.1f, "a wall in its light stays");
-    Check(LampSize(lamp, near, eye, 0.5f) > 1.9f * n, "zoomed in, more stays");
-    const float there[3] = {990, 110, 0};
-    Check(LampSize(lamp, near, there, 1) > 1e8f, "what the player stands at stays");
-    Lamp dim = lamp;
-    dim.brightness = 0.04f;
-    Check(LampSize(dim, near, eye, 1) < 0.11f * n, "a hundredth of the light is a tenth of the size");
+    Sizes s;
+    for (const float size : {0.0f, 0.0019f, 0.002f, 0.05f, 0.2f, 7.0f}) s.Count(size);
+    Check(s.number[0] == 2 && s.number[1] == 1 && s.number[7] == 1 && s.number[Sizes::kCount - 1] == 2, "sizes, for the log");
   }
   std::printf(g_wrong ? "%d WRONG\n" : "all right\n", g_wrong);
   return g_wrong != 0;

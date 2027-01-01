@@ -43,13 +43,14 @@
 > - **Only the beginning has been played.** The rest of the campaign, the map where the Xbox 360 asked for the other disc,
 >   the DLC's missions, docked play and long sessions are untested.
 > - **Close to a locked 30 fps, not all the way.** In the last measured test (handheld, 540p upscaled to 720p, CPU 1326 / GPU
->   537 MHz, the [clock profile](#clock-profile)) wide fights ran at 29.4 to 30 fps. Single frames take longer now and then:
->   when a panel of the HUD opens, characters appear, something explodes or the next part of a level comes in. **These figures
->   are from a build with a recorded profile ([step 8](#8-for-smooth-fights-a-recorded-profile-recommended)).**
-> - **In the heaviest moments a little is left out:** while a frame does not get finished in time, lamps do not light the
->   small, far objects they show least on. `me2nx_overload = false` in `me2.toml` turns that off.
+>   537 MHz, the [clock profile](#clock-profile)) the heaviest fight ran at a full 30 fps and the play around it at 29.4 to 30.
+>   Single frames take longer now and then: when a panel of the HUD opens, characters appear, something explodes or the next
+>   part of a level comes in. **These figures are from a build with a recorded profile
+>   ([step 8](#8-for-smooth-fights-a-recorded-profile-recommended)).**
+> - **Small gaps in the sound.** That test had 67 of them in seven minutes, 5 to 20 ms each. v0.1.1 has a fix for their causes,
+>   which has not been tried on a console yet.
 > - **Two early test builds crashed**, and the cause was not found. Later builds check for what was seen there and did not crash
->   in the four test sessions since. If it happens to you, [the report](#troubleshooting) helps.
+>   in the test sessions since. If it happens to you, [the report](#troubleshooting) helps.
 > - **The first start is not complete.** The game makes a few of its shaders itself while it runs, so no disc has them:
 >   until you have added them ([step 7](#7-after-the-first-start-the-games-own-shaders-once)), films are black and some
 >   menus and text are missing.

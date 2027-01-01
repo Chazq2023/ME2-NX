@@ -593,7 +593,7 @@ private:
   }
 
   void Run() {
-    banjo::renut_gpu::OnBackgroundThreadStart("ring cleaner");
+    banjo::renut_gpu::OnCleanerThreadStart();  // ME2-NX (2027-01-01): not behind the thread that draws
     std::unique_lock lock(mutex_);
     for (;;) {
       cv_.wait(lock, [this] { return !queue_.empty(); });

@@ -2073,3 +2073,18 @@ extern "C" void RexSetGuestThreadBoost(uint32_t entry, int priority, uint32_t ma
   (void)on;
 #endif
 }
+
+// ME2-NX (2027-01-01): the calling guest thread runs on this core only, from now on: no layout moves it again. A preferred core
+// is not enough: Horizon moves a thread that waits for its turn to any core of its mask that is idle, and leaves it there. So
+// Mass Effect 2's drawing thread ended up beside the sound decoder (core 3, priority 0x2B) and lost 5 to 9 ms of a slow frame to
+// it (run 20). RexSwitchPinCurrentThreadToCore refuses a core that is not in the thread's mask; this asks the process's.
+extern "C" bool RexPinCurrentGuestThread(int core) {
+#if REX_PLATFORM_SWITCH
+  if (core < 0 || !RexSwitchSetCurrentThreadMask(core, 1ull << core)) return false;
+  t_fixed_cores = true;
+  return true;
+#else
+  (void)core;
+  return false;
+#endif
+}

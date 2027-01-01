@@ -11,6 +11,7 @@
 // sub_82748568(the walk, the depth group) draws the lists of the pass: fixed meshes one by one, with sub_826A1750 (only
 // their places) or sub_826A1838 (cut-out materials, for which the texture is needed too), and the moving objects of a list.
 // The third group, what the player's view has in front of the world, stays whole.
+#include <algorithm>
 #include <atomic>
 #include <bit>
 #include <chrono>
@@ -31,8 +32,9 @@ REXCVAR_DEFINE_INT32(me2nx_depth_pass_min_size, 50, "ME2/CPU",
     .range(0, 1000)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
-REXCVAR_DEFINE_INT32(me2nx_depth_pass_overload_size, 120, "ME2/CPU",
-                     "The same while the thread that draws is furthest behind (me2nx_overload.h)")
+REXCVAR_DEFINE_INT32(me2nx_depth_pass_overload_size, 150, "ME2/CPU",
+                     "The same while the thread that draws is behind: reached at half of its level (me2nx_overload.h). The "
+                     "picture stays the same")
     .range(0, 1000)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
@@ -96,7 +98,7 @@ void Report() {
 REX_HOOK_RAW(sub_82748568) {
   static const float usual = float(REXCVAR_GET(me2nx_depth_pass_min_size)) / 1000.0f,
                      most = std::max(usual, float(REXCVAR_GET(me2nx_depth_pass_overload_size)) / 1000.0f);
-  const float smallest = usual > 0.0f ? usual + (most - usual) * me2nx::overload::Now() : 0.0f;
+  const float smallest = usual > 0.0f ? usual + (most - usual) * std::min(1.0f, 2.0f * me2nx::overload::Now()) : 0.0f;
   const uint32_t walk = ctx.r3.u32, group = ctx.r4.u32;
   const uint32_t scene = Load(base, walk + 44), view = Load(base, walk + 36);
   // FSceneView: +384 where it is, its fourth number above 0 for a view from a point; +496 how much nearer its zoom brings things.

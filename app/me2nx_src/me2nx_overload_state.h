@@ -9,6 +9,5 @@ void Frame(double work_ms);
 float Now();
 // Whether the sizes are counted in this frame, for the log: with it on, one frame in 16.
 bool Counting();
-extern Sizes g_depth, g_lamps, g_objects;     // the sizes counted
-extern uint32_t g_lamps_out, g_objects_out;   // left out since the last line in the log
+extern Sizes g_depth;  // counted: the objects of the depth pass, by size
 }  // namespace me2nx::overload

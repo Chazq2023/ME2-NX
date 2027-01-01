@@ -1463,6 +1463,21 @@ void OnBackgroundThreadStart(const char *what) {
 #endif
 }
 
+// ME2-NX (2027-01-01): the upload ring's cleaner. The renderer's thread waits for it at each hand-over to the GPU, so it may not
+// wait for anyone itself. On the background core, at the background priority, it stood behind the game's drawing thread since
+// that one stays there (me2nx_draw_core): 4.5 ms of each frame in run 21, for 0.1 ms of work. The main thread's core now,
+// before it; of the three that are busy it is the one with time left.
+void OnCleanerThreadStart() {
+#if REX_PLATFORM_SWITCH
+  constexpr int kCore = 0;
+  const bool priority_ok = RexSwitchSetCurrentThreadPriorityOk(kRenderThreadPriority);
+  RexSwitchPerfNameThisThread("ring cleaner");
+  const bool core_ok = RexSwitchPinCurrentThreadToCore(kCore);
+  REXLOG_INFO("[renut] ring cleaner at priority 0x{:X}{}, pinned to core {}{}", kRenderThreadPriority,
+              priority_ok ? "" : " (NOT accepted)", kCore, core_ok ? "" : " (NOT accepted)");
+#endif
+}
+
 void OnPrebuildWorkerStart() {
   OnBackgroundThreadStart("pipeline prebuild worker");
 }

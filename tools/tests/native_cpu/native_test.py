@@ -28,7 +28,7 @@ u32 = lambda v: v & 0xFFFFFFFF
 
 
 class Reg(ctypes.Union): _fields_ = [('u64', ctypes.c_uint64), ('f64', ctypes.c_double)]
-class Ctx(ctypes.Structure): _fields_ = [(n, Reg) for n in ('r1', 'r3', 'r4', 'r5', 'r6', 'r7', 'r8', 'r9', 'r10', 'f1', 'f2')]
+class Ctx(ctypes.Structure): _fields_ = [(n, Reg) for n in ('r1', 'r3', 'r4', 'r5', 'r6', 'r7', 'r8', 'r9', 'r10', 'f1', 'f2', 'f3', 'f4', 'f5', 'f6')]
 GAME = ctypes.CFUNCTYPE(None, ctypes.c_uint32, ctypes.POINTER(Ctx))
 
 

@@ -212,6 +212,73 @@ to 30 frames a second; of 7,176 frames in play 282 (3.9 %) took more than 34 ms 
   characters and look up what belongs to them), screens 11 (61 ms; Flash panels made anew), levels 6 (32 ms; a section is shown or hidden), the
   rest one to five each.
 
+**Run 19 (the released build; a clip: "the lighting is acting really weird as I approach objects"):** a fault of run 16's rule for the lamps.
+In the shuttle bay's dark hall crates and people turned black and were lit at once when one came near: 626 of some 1,180 lamp draws a
+frame were left out, the level at its end, and the rule went by an object's size and the lamp's light alone, so that the only, dim
+lamp on a crate five steps away was among them. Changed (not measured on the console yet):
+
+- **What counts is how much of an object's own light a lamp is**, times the object's size (`Shows`, `LightOn` in `me2nx_overload.h`): what the
+  other lamps give it is remembered from the frame before (`Lit`). Those count for six times the lamp at most, so what is near
+  (a radius of some 170 pixels of the 540 and more, unless the lamp is next to dark) keeps every lamp. The limit is 40 thousandths instead of 70.
+- **A lamp goes and comes in steps** (`Parts`): a third of a second, in thirds of its colour, by drawing those meshes in a call of their own.
+- To pay for the lamps that stay: the fixed meshes' materials are set from a memo for the second and later lamps of a frame
+  (`me2nx_material_memo.h`; 2 of the lamps' 8 ms were the same numbers worked out again); the depth pass leaves out more, and first
+  (15 % of the distance at half the level); the rule for objects of two pixels is gone, which cost some 0.2 ms and did nothing.
+- `[overload]` has new numbers: meshes looked at, left out, in part; `[overload-sizes]`: what the lamps show, and how large the objects are that
+  lack one.
+
+**Run 20 (that build, logging on):** "this lowered the fps quite badly". The widest view of the shuttle bay: 28 frames a second, slow ones of 42 to 47 ms;
+only 185 of 1,242 lamp draws a frame were left out. But in those frames **the thread that draws ran 36 to 39 ms and was ready without a core
+for 8 to 9 more.** Not new: 10 % of its time in runs 15 and 16, 15 % here. It goes with the sound's decoder in all three logs: 0.5 to 2 ms lost in
+frames in which that ran less than 3 ms, 4 to 8 in the others. The decoder has core 3 and goes before everything. The thread that draws
+was allowed on cores 1 to 3, with 2 preferred, and Horizon moves a thread to whichever is idle for a moment and leaves it there.
+Changed (not measured on the console yet):
+
+- **The thread that draws runs on core 2 only** (`me2nx_draw_core`, `RexPinCurrentGuestThread`), and the SDK's sound thread, which goes before it, on core
+  1 only. `[threads]` now says on which core it was.
+- **The physics are on the main thread's core now.** Run 16's change never took place: the log said "goes first" without the core, because
+  core 0 was not in those threads' mask. What made explosions better was the number of steps.
+- What other lamps give an object is their light at its middle now, not the least that it must have (`Light::usual`): that was so careful
+  that nearly nothing counted as lit already. The limit is 50 thousandths.
+
+**Run 21 (that build, logging Full, three clips):** "fps is still really bad and lighting is worse". The shuttle bay: 26.8 to 29.4 frames a second.
+The thread that draws was never ready without a core any more and was no longer the slowest: in the worst seconds **the renderer's
+thread** had no moment to spare (27 ms of work, 4 in the system, 6 of waiting: 37.3 ms, which is the 26.8). Two causes:
+
+- **The upload ring's cleaner stood behind the thread that draws.** A mistake of run 20's changes: it is on core 2 at the priority of the
+  background work, and since the thread that draws no longer leaves that core, it came to its turn only when that one slept. The renderer's
+  thread waits for it at each hand-over to the GPU: `armDCacheClean` took 128 to 141 ms of a second, in run 20 3 to 6. An image was done
+  40 to 47 ms after the game's Swap and not 30, so one late frame could no longer hide. Now on core 0 and before the main thread
+  (`OnCleanerThreadStart`). The SDK's sound thread is there too now, not on the renderer's core (`switch_audio_core_mask`).
+- **3.4 ms of each frame for reading textures that do not change.** Not new: as long as there are runs of ME2. DAO-NX reads textures of one byte a
+  texel whole in each frame, because Dragon Age's letters are in one. Here the shadows of the levels' lamps are: 14 MB a frame,
+  and through the cache the four cores share. In all logs one such texture ever changed (128x256). `still_texture.h`: whole until 60
+  checks found it the same, then by its lines; `[tex-still]` says how much is left. The checks of vertices and textures by their lines ask for
+  all of them at once.
+
+And the lamps: the second rule's fading showed as well (walls and crates got their light while one turned to them). **No lamp is left out
+any more** (`me2nx_light_pass.cpp` says what was tried). That is up to 430 draws a frame more, on both threads; the two changes above have to pay for
+them. They do: run 22.
+
+**Shepard turning black on leaving the corridor is not from this:** run 14's clip, before any rule for lamps, has it at the same step and in the
+same three to four frames. Either the game's own light for characters, or an older fault; not looked into.
+
+**Run 22 (that build, logging on):** "performance is excellent now with no visible issues! The only issue I think I'm getting is the sound can get a
+little bit laggy?" The shuttle bay's fight with every lamp: 30.00 frames a second. The renderer's thread 17.9 ms a frame (26.6), an image shown 1 ms
+after it is done and not 12 to 20, 0.1 to 1.7 MB of still textures read a frame (14).
+
+The sound: 67 gaps of 5 to 20 ms in seven minutes, in run 20 one, and 109 times the output was four or more requests behind (20, then 42). **The same mistake
+a third time: the sound's threads have no order among the game's others, and the thread that draws stays on core 2 now.**
+
+- Each 5.3 ms the SDK's sound thread calls the game [`sub_82FDB028`], which wakes XAudio2's thread `82FD7FD0` and waits for it. That one needs 0.1 ms, and stood
+  on core 2 behind the thread that draws. It goes first on core 0 now.
+- Wwise (`82E12D80`) makes a block of 21 ms at a time and needs 23 to 36 % of a core for that. Beside two threads that load it got a third of core 3, 10 ms at a time. It
+  goes before the game's others there now (`switch_guest_thread_priority`), and what holds a lock it waits for does too.
+- And when a block is late all the same, XAudio2 made silence although the output still had sound. Now the output waits for the block and plays what it has, and it has 53 ms and not
+  24 (`me2nx_sound_queue.cpp`, from DAO-NX; `audio_switch_refill_frames`; `tools/tests/sound_queue`).
+
+Not measured on the console yet.
+
 ## Looking into a problem
 
 As in ME1-NX: the options menu's "Logging", `LOG=1 bash tools/mac/build_switch.sh` for a test build,

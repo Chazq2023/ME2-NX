@@ -9,7 +9,7 @@ union PPCRegister {
   double f64;
 };
 struct PPCContext {
-  PPCRegister r1, r3, r4, r5, r6, r7, r8, r9, r10, f1, f2;
+  PPCRegister r1, r3, r4, r5, r6, r7, r8, r9, r10, f1, f2, f3, f4, f5, f6;
 };
 using PPCFunc = void(PPCContext& ctx, uint8_t* base);
 namespace rex::runtime {
