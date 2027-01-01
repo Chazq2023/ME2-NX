@@ -113,7 +113,7 @@ struct Watched {
   std::atomic<u32> handle{0};
   std::atomic<u64> waited[3]{};  // lock, event, sleep: ticks
 };
-constexpr int kWatchedThreads = 2;
+constexpr int kWatchedThreads = 3;  // the game's main thread, the one that draws, the renderer's
 Watched g_watched[kWatchedThreads];
 thread_local Watched* t_watched = nullptr;
 
@@ -1764,6 +1764,27 @@ bool RexSwitchPerfWatched(int which, double ms[5]) {
     ms[i] = last[which][0] ? double(now[i] - last[which][i]) / ticks_per_ms : 0.0;
     last[which][i] = now[i];
   }
+  return true;
+}
+
+// Since the previous call, in ms: what the thread did not wait for anything. One caller. False: no such thread, or a new one.
+bool RexSwitchPerfBusy(int which, double* ms) {
+  static u64 last[kWatchedThreads][2];
+  static u32 last_handle[kWatchedThreads];
+  if (which < 0 || which >= kWatchedThreads) return false;
+  const Watched& w = g_watched[which];
+  const u32 h = w.handle.load(std::memory_order_relaxed);
+  u64 now[2] = {armGetSystemTick(), 0};
+  if (which == 2) {  // it waits for the GPU by other calls too, and has its core alone: the time it ran
+    now[0] = 0;
+    if (!h || R_FAILED(svcGetInfo(&now[0], InfoType_ThreadTickCount, h, UINT64_MAX))) return false;
+  }
+  for (int i = 0; which != 2 && i < 3; ++i) now[1] += w.waited[i].load(std::memory_order_relaxed);
+  const bool known = h && h == last_handle[which] && now[0] >= last[which][0] && now[1] >= last[which][1];
+  const u64 clock = now[0] - last[which][0], waited = now[1] - last[which][1];
+  last[which][0] = now[0], last[which][1] = now[1], last_handle[which] = h;
+  if (!known) return false;
+  *ms = clock > waited ? double(clock - waited) * 1000.0 / double(armGetSystemTickFreq()) : 0.0;
   return true;
 }
 

@@ -26,6 +26,7 @@
 
 #include "me2nx_frame_diag.h"
 #include "me2nx_frame_pacing.h"
+#include "me2nx_overload_state.h"
 #include "me2nx_scene_captures.h"
 #include "me2nx_logging.h"
 #include "renut_engine/gpu/banjo_renut_deko3d.h"
@@ -41,6 +42,8 @@ extern "C" void RexSwitchPerfHitch(uint64_t start, uint64_t end);
 extern "C" void RexSwitchPerfThreadsSince(char *out, size_t size, double min_ms);
 // The same file: where the time of the game's two most important threads went since the previous call.
 extern "C" bool RexSwitchPerfWatched(int which, double ms[5]);
+// The same file: how long one of them (2: the renderer's thread) was not waiting, since the previous call.
+extern "C" bool RexSwitchPerfBusy(int which, double *ms);
 #endif
 
 // sdk/src/kernel/xboxkrnl/xboxkrnl_io.cpp: the game's file IO totals since the start.
@@ -138,6 +141,12 @@ void OnFrame(double work_ms, double sleep_ms) {
   const auto now = Clock::now();
   CountFrame(now, work_ms + sleep_ms);  // the whole frame, the pacing's sleep included
   me2nx::captures::FrameWork(work_ms);
+#if REX_PLATFORM_SWITCH
+  // Both asked every time: they count from the call before. (The pacing's sleep is one of the waits.)
+  double drawing = 0.0, renderer = 0.0;
+  const bool known = RexSwitchPerfBusy(1, &drawing);
+  if (RexSwitchPerfBusy(2, &renderer) && known) me2nx::overload::Frame(std::max(drawing, renderer));
+#endif
   const Io io = ReadIo();
   // ME1-NX (2026-12-30): the renderer's work since the previous Swap, and the threads that were busy.
   const auto shaders = banjo::renut_gpu::deko3d::ShaderReadTotals();

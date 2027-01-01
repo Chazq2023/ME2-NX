@@ -63,7 +63,7 @@ set(MGR_SOURCES
     me2nx_src/me2nx_levels.cpp
     me2nx_src/me2nx_depth_pass.cpp
     me2nx_src/me2nx_light_pass.cpp
-    me2nx_src/me2nx_look_ahead.cpp
+    me2nx_src/me2nx_overload.cpp
     me2nx_src/me2nx_native_material.cpp
 )
 # Diagnostic: counting hooks on every function of the Direct3D range (tools/mgr_d3d_census.py writes the source).

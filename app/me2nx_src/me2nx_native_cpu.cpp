@@ -47,7 +47,11 @@ REXCVAR_DEFINE_BOOL(me2nx_gc_all_cores, true, "ME2/CPU",
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 REXCVAR_DEFINE_BOOL(me2nx_physics_first, true, "ME2/CPU",
-                    "The physics' threads go before the sound on core 3: the main thread waits for them")
+                    "The physics' threads work on the main thread's core, before it: it waits for them")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(me2nx_physics_steps, true, "ME2/CPU",
+                    "A slow frame does not make more steps of the physics than one at 30 fps, but longer ones; off = the game's "
+                    "rule: one each 20 ms")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(me2nx_draw_priority, true, "ME2/CPU",
                     "The game's drawing thread goes before its sound, physics and loading threads where they share a core; "
@@ -76,6 +80,7 @@ REX_EXTERN(__imp__sub_8279C5E8);  // FName::Init
 REX_EXTERN(__imp__sub_82D55AA0);  // memcpy
 REX_EXTERN(__imp__sub_82335DB0);  // FRenderingThread::Run
 REX_EXTERN(__imp__sub_830463B0);  // the physics' threads
+REX_EXTERN(__imp__sub_825D9FD0);  // FRBPhysScene::TickRBScene
 
 namespace {
 
@@ -388,18 +393,32 @@ REX_HOOK_RAW(sub_82335DB0) {
 #endif
 }
 
-// The physics' own threads [sub_830463B0(the thread)]. The main thread starts a step and, when it has nothing else to do,
-// waits for its end: what a step waits for a core the frame waits too. Since the sound moved to core 3 as well (version A),
-// at the same priority, a step could queue behind it for up to 10 ms: in the fight of run 14 the main thread's turn was
-// longer than a frame in 60 of 252 frames (in run 11 in 17 of 261), with some 20 ms of work in each. So they stay on core 3
-// and go before the sound there; only the decoder of the sounds, mostly short, goes before them.
+// The physics' own threads [sub_830463B0(the thread)]. The main thread starts a step, does half a millisecond of other things
+// and then waits for its end: what a step waits for a core, the frame waits too. On core 3 it did: before the sound there
+// (run 15), but after its decoder (5 to 13 ms a frame) and beside the system, so after an explosion the main thread ran 16 to
+// 20 ms of each frame and waited 25 to 30 more. Its own core had nothing to do in that time. There the physics go first, and
+// it goes on when they wait.
 REX_HOOK_RAW(sub_830463B0) {
 #if REX_PLATFORM_SWITCH
   if (REXCVAR_GET(me2nx_physics_first)) {
-    const bool core3 = (RexSwitchProcessCoreMask() & 8) != 0 && RexSwitchPinCurrentThreadToCore(3);
+    const bool core0 = (RexSwitchProcessCoreMask() & 1) != 0 && RexSwitchPinCurrentThreadToCore(0);
     RexSwitchSetCurrentThreadPriority(0x3A);
-    REXLOG_INFO("[me2nx-cpu] a physics thread goes before the sound{}", core3 ? ", on core 3" : "");
+    REXLOG_INFO("[me2nx-cpu] a physics thread goes first{}", core0 ? ", on the main thread's core" : "");
   }
 #endif
   __imp__sub_830463B0(ctx, base);
+}
+
+// How many steps the physics make for a frame [sub_825D9FD0(the scene, -, -, whether their number is fixed; the frame's
+// seconds, a step's most)]: the frame's time by a step's, upwards, at most the world's MaxSubSteps (5); a step is 20 ms. So at
+// 30 fps they are two and in a frame of 45 ms three: the physics of an explosion, which made the frame late, take half as long
+// again and keep the next ones late (50 frames in a row, run 15). With this a frame up to 67 ms has two steps, none of them
+// longer than a whole frame at 30 fps, and one up to 100 ms three.
+REX_HOOK_RAW(sub_825D9FD0) {
+  const double frame = ctx.f1.f64;
+  if (REXCVAR_GET(me2nx_physics_steps) && ctx.r6.u32 == 0 && ctx.f2.f64 > 0.0 && ctx.f2.f64 < frame && frame <= 0.1) {
+    const double steps = frame <= 2.0 / 30.0 + 0.001 ? 2.0 : 3.0;
+    ctx.f2.f64 = std::max(ctx.f2.f64, double(float(frame / steps * 1.0001)));  // a hair more: their number is rounded up
+  }
+  __imp__sub_825D9FD0(ctx, base);
 }

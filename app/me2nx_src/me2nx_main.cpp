@@ -193,8 +193,8 @@ class Me2nxApp : public rex::ReXApp {
            // The stack sampler (switch_profile_stacks and switch_profile_report, both off; me2.toml turns them on): Unreal's
            // game thread, which begins at 82857148, and its rendering thread (827BD330) every 1 ms; only the stutters are
            // written, into logs/rex/rex_hitches.log (tools/hitch_report.py). It makes stutters of its own: every 10 s,
-           // 80 ms (run 12).
-           "switch_profile_stacks_top = 1\n"
+           // 80 ms (run 12). Six more threads, so that a Full recording has the physics' (run 15's had not).
+           "switch_profile_stacks_top = 6\n"
            "switch_profile_stacks_always = \"X82857148,X827BD330\"\nswitch_profile_hitches_only = true\n"
            // Unreal's game thread: the XEX's own main thread starts it (828573B0), names it "Main Thread" and then only
            // sleeps. It has core 0 alone, as Eclipse::Update in DAO and DA2 (switch_main_core_thread, the SDK's

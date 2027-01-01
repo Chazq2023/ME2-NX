@@ -43,6 +43,10 @@
 #include "renut_engine/gpu/backend/backend.h"
 #include "shader_cache.h"
 
+#if REX_PLATFORM_SWITCH
+extern "C" void RexSwitchPerfWatchThisThread(int which);  // sdk/src/ui/switch_perf.cpp
+#endif
+
 // banjo-nx's own renderer defines these (me_native_system.cpp, masseffect_native_draws.cpp); they mean the same job
 // here: the renderer's main thread and its background pipeline compiles.
 REXCVAR_DECLARE(int32_t, banjo_ring_core);
@@ -1433,6 +1437,7 @@ void OnRenderThreadStart() {
 #if REX_PLATFORM_SWITCH
   const bool priority_ok = RexSwitchSetCurrentThreadPriorityOk(kRenderThreadPriority);
   RexSwitchPerfNameThisThread("renut render thread");  // ME1-NX: for the [spike] lines
+  RexSwitchPerfWatchThisThread(2);  // ME2-NX (2027-01-01): for me2nx_overload.h
   const int32_t core = REXCVAR_GET(banjo_ring_core);
   const bool core_ok = core < 0 || RexSwitchPinCurrentThreadToCore(int(core));
   REXLOG_INFO("[renut] render thread at priority 0x{:X}{}, {} (banjo_ring_core), now on core {}",
