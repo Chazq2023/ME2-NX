@@ -47,10 +47,10 @@ int main() {
     const Object near{{1000, 200, 0}, {20, 20, 20}, 35}, edge{{1000, 380, 0}, {20, 20, 20}, 35}, beyond{{1000, 500, 0}, {20, 20, 20}, 35},
         wall{{1000, 0, 400}, {300, 300, 300}, 520};
     const Light n = LightOn(lamp, near, eye), e = LightOn(lamp, edge, eye), b = LightOn(lamp, beyond, eye), w = LightOn(lamp, wall, eye);
-    std::printf("       in the light %.3f (surely %.3f), at its edge %.3f, beyond %.3f, a wall %.3f (surely %.3f)\n", n.most, n.sure, e.most,
-                b.most, w.most, w.sure);
-    Check(n.most > e.most && e.most > 0 && b.most == 0 && b.sure == 0, "less at the lamp's edge, nothing beyond it");
-    Check(w.most > 1 && w.sure == 0, "a lamp at a wall lights it, but surely not all of it");
+    std::printf("       in the light %.3f (usually %.3f), at its edge %.3f, beyond %.3f, a wall %.3f (usually %.3f)\n", n.most, n.usual, e.most,
+                b.most, w.most, w.usual);
+    Check(n.most > e.most && e.most > 0 && b.most == 0 && b.usual == 0, "less at the lamp's edge, nothing beyond it");
+    Check(w.most > 1 && w.usual == 0, "a lamp at a wall lights it, but who knows where");
     bool order = true;
     std::mt19937 random(3);
     std::uniform_real_distribution<float> at(-600, 600), small(1, 200);
@@ -63,23 +63,39 @@ int main() {
       Object o{{at(random), at(random), at(random)}, {small(random), small(random), small(random)}, 0};
       o.radius = std::sqrt(o.half[0] * o.half[0] + o.half[1] * o.half[1] + o.half[2] * o.half[2]);
       const Light g = LightOn(l, o, eye);
-      order &= g.sure >= 0 && g.most <= l.brightness && g.sure <= g.most + 1e-5f;  // (not for a number that is none)
+      order &= g.usual >= 0 && g.most <= l.brightness && g.usual <= g.most;  // (not for a number that is none)
     }
-    Check(order, "sure is never more than most, most never more than the lamp, for 200,000 lamps");
+    Check(order, "usual is never more than most, most never more than the lamp, for 200,000 lamps");
     Lamp spot{{1000, 0, 500}, 900, 2, 4, true, {0, 0, -1}, 0.9f, 20};
     const Object under{{1000, 0, 0}, {20, 20, 20}, 35}, beside{{1000, 400, 0}, {20, 20, 20}, 35}, cut{{1000, 240, 0}, {20, 20, 20}, 35};
     Check(LightOn(spot, under, eye).most > 0.5f && LightOn(spot, beside, eye).most == 0 && LightOn(spot, cut, eye).most > 0 &&
-              LightOn(spot, cut, eye).sure == 0, "a spot: under it, beside it, at its edge");
+              LightOn(spot, cut, eye).usual < 0.05f * LightOn(spot, cut, eye).most, "a spot: under it, beside it, at its edge");
   }
   {
     // The clip of run 19: a crate five steps away, which only a dim lamp lights, and what the limit is at most.
-    constexpr float kLimit = 0.040f;
+    constexpr float kLimit = 0.050f;
     const Object crate{{400, 0, 0}, {60, 60, 45}, 96};
     const float size = SizeOf(crate, eye, 1);
     Check(Shows(size, 0.08f, 0.0f) > 2 * kLimit, "its only lamp stays, however dim");
     Check(Shows(size, 0.08f, 0.1f) > kLimit, "one of two alike stays");
     Check(Shows(size, 0.08f, 100.0f) < kLimit && Shows(size, 0.002f, 0.0f) < kLimit, "what a bright one drowns may go, or what is dark anyway");
-    const float close = SizeOf({{300, 0, 0}, {60, 60, 45}, 96}, eye, 1);
+    const float close = SizeOf({{250, 0, 0}, {60, 60, 45}, 96}, eye, 1);
+    // Three lamps alike around it, on the player's side: each is a third of its light, so none goes.
+    const Lamp around[3] = {{{200, 300, 200}, 900, 2, 1}, {{200, -300, 200}, 900, 2, 1}, {{100, 0, 300}, 900, 2, 1}};
+    float all = 0;
+    for (const Lamp& l : around) all += LightOn(l, crate, eye).usual;
+    bool stay = true;
+    for (const Lamp& l : around) {
+      const Light g = LightOn(l, crate, eye);
+      std::printf("       of three alike: most %.3f, usual %.3f, shows %.3f\n", g.most, g.usual, Shows(size, g.most, all - g.usual));
+      stay &= Shows(size, g.most, all - g.usual) > kLimit;
+    }
+    Check(stay, "of three alike all stay");
+    // A bright one beside it and a dim one far off: the dim one goes, the bright one stays.
+    const Lamp bright{{250, 250, 200}, 900, 2, 3}, dim{{700, 900, 200}, 1200, 2, 0.5f};
+    const Light b = LightOn(bright, crate, eye), d = LightOn(dim, crate, eye);
+    std::printf("       bright %.3f shows %.3f, dim %.3f shows %.3f\n", b.most, Shows(size, b.most, d.usual), d.most, Shows(size, d.most, b.usual));
+    Check(Shows(size, d.most, b.usual) < kLimit && Shows(size, b.most, d.usual) > 2 * kLimit, "the dim one of two goes, the bright one stays");
     Check(Shows(close, 0.15f, 100.0f) > kLimit, "near, every lamp stays");
     Check(SizeOf(crate, eye, 0.5f) > 1.9f * size, "zoomed in, it is larger");
     const float there[3] = {390, 10, 0};
@@ -91,9 +107,9 @@ int main() {
     const auto frame = [&](uint32_t f, std::initializer_list<float> lamps) {
       float before = -1;
       uint32_t lamp = 100;
-      for (const float sure : lamps) {
+      for (const float light : lamps) {
         Lit::One* const o = lit.At(7, 0x83001230u, f);
-        if (o->lamp != ++lamp) o->now += sure, o->lamp = lamp;
+        if (o->lamp != ++lamp) o->now += light, o->lamp = lamp;
         before = o->known ? o->before : -1;
       }
       return before;

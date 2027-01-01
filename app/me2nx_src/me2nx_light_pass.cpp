@@ -23,7 +23,7 @@
 #include "me2nx_material_memo.h"
 #include "me2nx_overload_state.h"
 
-REXCVAR_DEFINE_INT32(me2nx_overload_lamp_size, 40, "ME2/CPU",
+REXCVAR_DEFINE_INT32(me2nx_overload_lamp_size, 50, "ME2/CPU",
                      "At most: a lamp does not light an object when its part of the object's light, times the object's radius, is "
                      "less than this many thousandths of its distance")
     .range(0, 1000)
@@ -107,10 +107,10 @@ uint32_t Part(const uint8_t* base, uint32_t object) {
     o.radius = LoadF(base, object + 72);
     const Light light = LightOn(now.shape, o, now.eye);
     const float size = SizeOf(o, now.eye, now.zoom);
-    const float shows = Shows(size, light.most, lit ? std::max(0.0f, lit->before - light.sure) : 0.0f);
+    const float shows = Shows(size, light.most, lit ? std::max(0.0f, lit->before - light.usual) : 0.0f);
     if (lit) {
       part = g_parts.Ask((now.number << 18 | number) + 1, frame, shows, now.limit, lit->known);
-      lit->now += light.sure, lit->lamp = now.lamp, lit->part = uint8_t(part);
+      lit->now += light.usual, lit->lamp = now.lamp, lit->part = uint8_t(part);
     } else {
       part = shows < now.limit ? 0 : 3;
     }

@@ -49,9 +49,10 @@ struct Lamp {
 struct Object {
   float middle[3], half[3], radius;
 };
-// How bright a lamp is on an object: at most, on the side the player sees; and what surely all of that side has of it.
+// How bright a lamp is on an object: at most, on the side the player sees; and what that side has of it on the whole, for
+// weighing other lamps against.
 struct Light {
-  float most, sure;
+  float most, usual;
 };
 inline Light LightOn(const Lamp& lamp, const Object& o, const float (&eye)[3]) {
   float near2 = 0.0f, far2 = 0.0f, lamp2 = 0.0f, eye2 = 0.0f, both = 0.0f, along = 0.0f;
@@ -65,11 +66,14 @@ inline Light LightOn(const Lamp& lamp, const Object& o, const float (&eye)[3]) {
     const float f = std::max(0.0f, 1.0f - d2 / r2);
     return f > 0.0f && lamp.falloff > 0.0f ? std::pow(f, lamp.falloff) : f > 0.0f ? 1.0f : 0.0f;
   };
-  Light light{lamp.brightness * fade(near2), lamp.brightness * fade(far2)};
+  Light light{lamp.brightness * fade(near2), 0.0f};
+  if (light.most <= 0.0f) return light;
   const float lamp_away = std::sqrt(lamp2), eye_away = std::sqrt(eye2);
-  const bool apart = lamp_away > 1.5f * o.radius && eye_away > 1.5f * o.radius;
-  if (!apart) light.sure = 0.0f;  // the lamp is at it, or the player: one part of it is lit, another not
-  if (apart && lamp.spot) {
+  // The lamp is right at it: one part of it is lit and another not, and nothing can be said of what the others add where it is.
+  if (!(lamp_away > 1.5f * o.radius)) return light;
+  // At its middle; for what is large beside the lamp's reach (its far end has none of it) no more than half of the brightest.
+  light.usual = std::min(lamp.brightness * fade(lamp2), 0.5f * (light.most + lamp.brightness * fade(far2)));
+  if (lamp.spot) {
     const auto cone = [&](float cosine) {
       const float c = std::clamp((cosine - lamp.outer) * lamp.widen, 0.0f, 1.0f);
       return c * c;
@@ -77,13 +81,12 @@ inline Light LightOn(const Lamp& lamp, const Object& o, const float (&eye)[3]) {
     const float c = std::clamp(along / lamp_away, -1.0f, 1.0f), s = std::sqrt(1.0f - c * c);
     const float s_wide = o.radius / lamp_away, c_wide = std::sqrt(1.0f - s_wide * s_wide);
     light.most *= c >= c_wide ? 1.0f : cone(c * c_wide + s * s_wide);
-    light.sure *= cone(c * c_wide - s * s_wide);
+    light.usual *= cone(c);
   }
-  if (apart) {
-    const float facing = both / (lamp_away * eye_away);  // 1: the lamp is on the player's side of it, -1: behind it
-    light.most *= std::max(0.25f, 0.5f + 0.5f * facing);
-    light.sure *= std::max(0.0f, facing);
-  }
+  // 1: the lamp is on the player's side of it, 0: behind it. The player right at it may look at any side.
+  const float side = eye_away > 1.5f * o.radius ? 0.5f + 0.5f * both / (lamp_away * eye_away) : 0.5f;
+  light.most *= std::max(0.25f, side);
+  light.usual = std::min(light.usual * side, light.most);
   return light;
 }
 
@@ -95,14 +98,14 @@ inline float SizeOf(const Object& o, const float (&eye)[3], float zoom) {
 }
 
 // What an object of this size loses to the eye without a lamp: the lamp's part of its light, times its size. `others`: what it
-// surely has from other lamps. They count for six times this one at most, so that what is near (a radius of some 170 pixels
+// has from other lamps. They count for six times this one at most, so that what is near (a radius of some 170 pixels
 // and more, by the limit in me2nx_light_pass.cpp) keeps every lamp, whatever is not known here: shadows, which way a wall looks.
 inline float Shows(float size, float most, float others) {
   constexpr float kDark = 0.02f, kOthers = 6.0f;  // kDark: next to this much light nobody misses any
   return most > 0.0f ? size * most / (most + std::min(others, kOthers * most) + kDark) : 0.0f;
 }
 
-// The lamps on each object, by its number in the scene: what all of them surely gave it in the last frame.
+// The lamps on each object, by its number in the scene: what all of them gave it in the last frame.
 class Lit {
  public:
   struct One {

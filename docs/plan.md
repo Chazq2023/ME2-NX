@@ -218,7 +218,7 @@ frame were left out, the level at its end, and the rule went by an object's size
 lamp on a crate five steps away was among them. Changed (not measured on the console yet):
 
 - **What counts is how much of an object's own light a lamp is**, times the object's size (`Shows`, `LightOn` in `me2nx_overload.h`): what the
-  other lamps surely give it is remembered from the frame before (`Lit`). Those count for six times the lamp at most, so what is near
+  other lamps give it is remembered from the frame before (`Lit`). Those count for six times the lamp at most, so what is near
   (a radius of some 170 pixels of the 540 and more, unless the lamp is next to dark) keeps every lamp. The limit is 40 thousandths instead of 70.
 - **A lamp goes and comes in steps** (`Parts`): a third of a second, in thirds of its colour, by drawing those meshes in a call of their own.
 - To pay for the lamps that stay: the fixed meshes' materials are set from a memo for the second and later lamps of a frame
@@ -226,6 +226,20 @@ lamp on a crate five steps away was among them. Changed (not measured on the con
   (15 % of the distance at half the level); the rule for objects of two pixels is gone, which cost some 0.2 ms and did nothing.
 - `[overload]` has new numbers: meshes looked at, left out, in part; `[overload-sizes]`: what the lamps show, and how large the objects are that
   lack one.
+
+**Run 20 (that build, logging on):** "this lowered the fps quite badly". The widest view of the shuttle bay: 28 frames a second, slow ones of 42 to 47 ms;
+only 185 of 1,242 lamp draws a frame were left out. But in those frames **the thread that draws ran 36 to 39 ms and was ready without a core
+for 8 to 9 more.** Not new: 10 % of its time in runs 15 and 16, 15 % here. It goes with the sound's decoder in all three logs: 0.5 to 2 ms lost in
+frames in which that ran less than 3 ms, 4 to 8 in the others. The decoder has core 3 and goes before everything. The thread that draws
+was allowed on cores 1 to 3, with 2 preferred, and Horizon moves a thread to whichever is idle for a moment and leaves it there.
+Changed (not measured on the console yet):
+
+- **The thread that draws runs on core 2 only** (`me2nx_draw_core`, `RexPinCurrentGuestThread`), and the SDK's sound thread, which goes before it, on core
+  1 only. `[threads]` now says on which core it was.
+- **The physics are on the main thread's core now.** Run 16's change never took place: the log said "goes first" without the core, because
+  core 0 was not in those threads' mask. What made explosions better was the number of steps.
+- What other lamps give an object is their light at its middle now, not the least that it must have (`Light::usual`): that was so careful
+  that nearly nothing counted as lit already. The limit is 50 thousandths.
 
 ## Looking into a problem
 
